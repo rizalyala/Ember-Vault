@@ -1,12 +1,19 @@
 package com.example.ui.state
 
+import com.example.data.copilot.CopilotUiState
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
 import com.example.data.local.TagCount
+import com.example.data.parser.SharePayload
+import com.example.data.parser.TemplateItem
+import com.example.data.parser.TemplateResolver
+import com.example.data.parser.VaultHealthReport
 import com.example.data.repository.SearchResultItem
 import com.example.data.repository.UnlinkedMention
+import com.example.data.storage.SnapshotEntry
 import com.example.data.storage.SyncReport
 import com.example.data.storage.SyncSettings
+import com.example.data.storage.TrashEntry
 
 enum class WorkspaceDestination {
     NOTES,
@@ -14,6 +21,9 @@ enum class WorkspaceDestination {
     GRAPH,
     TAGS,
     SNIPPETS,
+    HEALTH,
+    TRASH,
+    COPILOT,
     SYNC
 }
 
@@ -48,6 +58,7 @@ data class VaultUiState(
     val activeNoteContent: String = "",
     val activeNoteOutgoingLinks: List<NoteLinkEntity> = emptyList(),
     val activeNoteBacklinksCount: Int = 0,
+    val activeNoteSnapshots: List<SnapshotEntry> = emptyList(),
     val unlinkedMentions: List<UnlinkedMention> = emptyList(),
     val isSaving: Boolean = false,
     val lastSavedTime: Long = 0L,
@@ -60,5 +71,11 @@ data class VaultUiState(
     val isQuickSwitcherOpen: Boolean = false,
     val quickSwitcherQuery: String = "",
     val quickSwitcherResults: List<SearchResultItem> = emptyList(),
-    val snackbarMessage: String? = null
+    val healthReport: VaultHealthReport = VaultHealthReport(),
+    val trashItems: List<TrashEntry> = emptyList(),
+    val templates: List<TemplateItem> = TemplateResolver.builtInTemplates,
+    val pendingSharePayload: SharePayload? = null,
+    val copilot: CopilotUiState = CopilotUiState(),
+    val snackbarMessage: String? = null,
+    val snackbarUndoTrashEntry: TrashEntry? = null
 )

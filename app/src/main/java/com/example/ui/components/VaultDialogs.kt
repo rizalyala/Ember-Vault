@@ -2,10 +2,14 @@ package com.example.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -19,14 +23,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.parser.TemplateItem
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.EspressoCard
 import com.example.ui.theme.EspressoHairline
+import com.example.ui.theme.EspressoSidebar
 import com.example.ui.theme.OnAmber
 import com.example.ui.theme.ParchmentPrimary
 import com.example.ui.theme.TaupeSecondary
 import com.example.ui.theme.TerracottaError
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TextPromptDialog(
     title: String,
@@ -36,11 +45,14 @@ fun TextPromptDialog(
     secondaryLabel: String? = null,
     secondaryInitialValue: String = "",
     supportingNote: String? = null,
+    templates: List<TemplateItem> = emptyList(),
+    onConfirmWithTemplate: ((primary: String, secondary: String, template: TemplateItem?) -> Unit)? = null,
     onConfirm: (primary: String, secondary: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var primary by remember(initialValue) { mutableStateOf(initialValue) }
     var secondary by remember(secondaryInitialValue) { mutableStateOf(secondaryInitialValue) }
+    var chosenTemplate by remember { mutableStateOf<TemplateItem?>(null) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = AmberPrimary,
@@ -83,6 +95,44 @@ fun TextPromptDialog(
                             .testTag("dialog_secondary_input")
                     )
                 }
+                if (templates.isNotEmpty() && onConfirmWithTemplate != null) {
+                    Text(
+                        text = "Template (optional)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TaupeSecondary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = chosenTemplate == null,
+                            onClick = { chosenTemplate = null },
+                            label = { Text("Blank") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AmberContainer,
+                                selectedLabelColor = AmberGlow,
+                                containerColor = EspressoSidebar,
+                                labelColor = TaupeSecondary
+                            ),
+                            border = null
+                        )
+                        templates.forEach { tpl ->
+                            FilterChip(
+                                selected = chosenTemplate?.id == tpl.id,
+                                onClick = { chosenTemplate = tpl },
+                                label = { Text(tpl.title) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AmberContainer,
+                                    selectedLabelColor = AmberGlow,
+                                    containerColor = EspressoSidebar,
+                                    labelColor = TaupeSecondary
+                                ),
+                                border = null
+                            )
+                        }
+                    }
+                }
                 if (supportingNote != null) {
                     Text(
                         text = supportingNote,
@@ -96,7 +146,11 @@ fun TextPromptDialog(
             Button(
                 onClick = {
                     if (primary.isNotBlank()) {
-                        onConfirm(primary.trim(), secondary.trim())
+                        if (onConfirmWithTemplate != null) {
+                            onConfirmWithTemplate(primary.trim(), secondary.trim(), chosenTemplate)
+                        } else {
+                            onConfirm(primary.trim(), secondary.trim())
+                        }
                     }
                 },
                 enabled = primary.isNotBlank(),

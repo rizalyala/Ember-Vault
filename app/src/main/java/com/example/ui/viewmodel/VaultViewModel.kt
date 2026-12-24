@@ -4,17 +4,31 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.copilot.CopilotApiClient
+import com.example.data.copilot.CopilotApplyMode
+import com.example.data.copilot.CopilotKeyStore
+import com.example.data.copilot.CopilotNoteAction
+import com.example.data.copilot.CopilotProvider
+import com.example.data.copilot.CopilotSessionStorage
 import com.example.data.local.BacklinkRow
 import com.example.data.local.CssSnippetEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
 import com.example.data.local.VaultDatabase
 import com.example.data.parser.MarkdownParser
+import com.example.data.parser.ShareCaptureDestination
+import com.example.data.parser.TemplateItem
+import com.example.data.parser.TemplateResolver
 import com.example.data.repository.SnippetRepository
 import com.example.data.repository.VaultRepository
+import com.example.data.storage.HistoryManager
 import com.example.data.storage.SafSyncManager
+import com.example.data.storage.SnapshotEntry
+import com.example.data.storage.SnapshotReason
 import com.example.data.storage.SyncMode
 import com.example.data.storage.SyncPreferences
+import com.example.data.storage.TrashEntry
+import com.example.data.storage.TrashManager
 import com.example.data.storage.VaultFileManager
 import com.example.ui.state.EditorMode
 import com.example.ui.state.GraphFilterState
@@ -34,6 +48,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -41,10 +58,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val database = VaultDatabase.getInstance(application)
     private val dao = database.vaultDao()
     private val fileManager = VaultFileManager(application)
+    private val trashManager = TrashManager(fileManager)
+    private val historyManager = HistoryManager(fileManager)
     private val vaultRepo = VaultRepository(dao, fileManager)
     private val snippetRepo = SnippetRepository(dao, fileManager)
     private val syncPrefs = SyncPreferences(application)
     private val safSyncManager = SafSyncManager(application, fileManager)
+    private val copilotKeyStore = CopilotKeyStore(application)
+    private val copilotApiClient = CopilotApiClient()
+    private val copilotSessionStorage = CopilotSessionStorage(fileManager)
 
     private val _uiState = MutableStateFlow(
         VaultUiState(vaultPathDisplay = vaultRepo.getVaultPathDisplay())
@@ -78,13 +100,42 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private var saveJob: Job? = null
     private var unlinkedJob: Job? = null
     private var quickSearchJob: Job? = null
+    private var autoSyncJob: Job? = null
+    private var healthJob: Job? = null
+    private val syncMutex = Mutex()
+    private var lastAutoSyncAttemptMs: Long = 0L
+
+    private val copilotCoordinator = CopilotCoordinator(
+        scope = viewModelScope,
+        uiState = _uiState,
+        keyStore = copilotKeyStore,
+        apiClient = copilotApiClient,
+        sessionStorage = copilotSessionStorage,
+        vaultRepo = vaultRepo,
+        historyManager = historyManager,
+        flushPendingSaveNow = { flushPendingSaveNow() },
+        onNoteContentApplied = { note, newContent ->
+            persistNote(note, newContent)
+            refreshFolders()
+            refreshVaultHealth()
+        },
+        onOpenNote = { note, mode ->
+            openNote(note, mode)
+        },
+        postMessage = { msg -> postMessage(msg) }
+    )
 
     init {
+        copilotCoordinator.start()
         viewModelScope.launch {
             vaultRepo.ensureStarterVaultIfEmpty()
             snippetRepo.ensureStarterSnippetsIfEmpty()
             syncPrefs.markSeeded()
+            trashManager.purgeExpired()
             refreshFolders()
+            refreshTrash()
+            refreshTemplates()
+            refreshVaultHealth()
             _uiState.update { it.copy(isInitialized = true) }
 
             // Observe notes, tags, and sync preferences continuously
@@ -116,7 +167,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     if (notePaths != lastNotePaths) {
                         lastNotePaths = notePaths
                         refreshFolders()
+                        refreshTemplates()
                     }
+                    refreshVaultHealth()
                 }
             }
         }
@@ -125,6 +178,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun refreshFolders() {
         val folders = vaultRepo.getAllFolders()
         _uiState.update { it.copy(folders = folders) }
+    }
+
+    private suspend fun refreshTemplates() {
+        val loaded = vaultRepo.loadTemplates()
+        _uiState.update { it.copy(templates = loaded) }
+    }
+
+    private suspend fun refreshTrash() {
+        val items = trashManager.listTrash()
+        _uiState.update { it.copy(trashItems = items) }
+    }
+
+    fun refreshVaultHealth() {
+        healthJob?.cancel()
+        healthJob = viewModelScope.launch {
+            val report = vaultRepo.analyzeVaultHealth()
+            _uiState.update { it.copy(healthReport = report) }
+        }
     }
 
     fun navigateTo(destination: WorkspaceDestination) {
@@ -185,12 +256,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             flushPendingSaveNow()
             val content = vaultRepo.readNoteContent(note.relativePath)
+            val snapshots = historyManager.listSnapshots(note.id)
+            if (_uiState.value.activeNote?.id != note.id) {
+                copilotCoordinator.resetSheetForNoteChange()
+            }
             _uiState.update { current ->
                 current.copy(
                     previousDestination = if (current.destination != WorkspaceDestination.EDITOR) current.destination else current.previousDestination,
                     destination = WorkspaceDestination.EDITOR,
                     activeNote = note,
                     activeNoteContent = content,
+                    activeNoteSnapshots = snapshots,
                     editorMode = startMode,
                     lastSavedTime = note.modifiedAt
                 )
@@ -219,9 +295,23 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pendingUnresolvedTitle = null) }
     }
 
-    fun createNote(title: String, folderPath: String = "", initialContent: String? = null) {
+    fun createNote(
+        title: String,
+        folderPath: String = "",
+        initialContent: String? = null,
+        template: TemplateItem? = null
+    ) {
         viewModelScope.launch {
-            val note = vaultRepo.createNote(title, folderPath, initialContent)
+            val resolvedBody = when {
+                initialContent != null -> initialContent
+                template != null -> TemplateResolver.expandTemplate(
+                    templateContent = template.content,
+                    title = MarkdownParser.sanitizeFileName(title)
+                )
+                else -> null
+            }
+            val note = vaultRepo.createNote(title, folderPath, resolvedBody)
+            historyManager.recordSnapshot(note.id, vaultRepo.readNoteContent(note.relativePath), SnapshotReason.AUTO, force = true)
             refreshFolders()
             openNote(note, startMode = EditorMode.WRITE)
             postMessage("Created \"${note.title}\"")
@@ -298,12 +388,73 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun persistNote(note: NoteEntity, content: String) {
         val saved = vaultRepo.saveNoteContent(note, content)
+        historyManager.recordSnapshot(saved.id, content, SnapshotReason.AUTO)
+        val snapshots = if (_uiState.value.activeNote?.id == saved.id) {
+            historyManager.listSnapshots(saved.id)
+        } else {
+            _uiState.value.activeNoteSnapshots
+        }
         _uiState.update { current ->
             current.copy(
                 activeNote = if (current.activeNote?.id == saved.id) saved else current.activeNote,
+                activeNoteSnapshots = snapshots,
                 isSaving = false,
                 lastSavedTime = saved.modifiedAt
             )
+        }
+        scheduleAutoSyncAfterEdit()
+    }
+
+    fun saveManualSnapshot() {
+        val active = _uiState.value.activeNote ?: return
+        val content = _uiState.value.activeNoteContent
+        viewModelScope.launch {
+            flushPendingSaveNow()
+            val entry = historyManager.recordSnapshot(active.id, content, SnapshotReason.MANUAL, force = true)
+            val snapshots = historyManager.listSnapshots(active.id)
+            _uiState.update { it.copy(activeNoteSnapshots = snapshots) }
+            postMessage(
+                if (entry != null) "Saved snapshot of \"${active.title}\""
+                else "No new changes since last snapshot"
+            )
+        }
+    }
+
+    suspend fun readSnapshotContent(noteId: String, entry: SnapshotEntry): String? {
+        return historyManager.readSnapshotContent(noteId, entry)
+    }
+
+    fun restoreSnapshot(entry: SnapshotEntry) {
+        val active = _uiState.value.activeNote ?: return
+        if (active.id != entry.noteId) return
+        viewModelScope.launch {
+            flushPendingSaveNow()
+            val currentContent = _uiState.value.activeNoteContent
+            val snapshotContent = historyManager.readSnapshotContent(active.id, entry)
+            if (snapshotContent == null) {
+                postMessage("Snapshot file unavailable")
+                return@launch
+            }
+            historyManager.recordSnapshot(
+                noteId = active.id,
+                content = currentContent,
+                reason = SnapshotReason.PRE_ROLLBACK,
+                force = true
+            )
+            val saved = vaultRepo.saveNoteContent(active, snapshotContent)
+            val snapshots = historyManager.listSnapshots(saved.id)
+            _uiState.update { current ->
+                current.copy(
+                    activeNote = saved,
+                    activeNoteContent = snapshotContent,
+                    activeNoteSnapshots = snapshots,
+                    isSaving = false,
+                    lastSavedTime = saved.modifiedAt
+                )
+            }
+            refreshVaultHealth()
+            scheduleAutoSyncAfterEdit()
+            postMessage("Restored snapshot from ${entry.reason.label}")
         }
     }
 
@@ -343,18 +494,111 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteNote(note: NoteEntity) {
         saveJob?.cancel()
         viewModelScope.launch {
-            vaultRepo.deleteNote(note)
+            val trashed = vaultRepo.moveNoteToTrash(note, trashManager)
+            refreshTrash()
+            refreshVaultHealth()
             _uiState.update { current ->
                 if (current.activeNote?.id == note.id) {
                     current.copy(
                         activeNote = null,
                         activeNoteContent = "",
-                        destination = WorkspaceDestination.NOTES
+                        destination = WorkspaceDestination.NOTES,
+                        snackbarMessage = "Moved \"${note.title}\" to Trash",
+                        snackbarUndoTrashEntry = trashed
                     )
-                } else current
+                } else {
+                    current.copy(
+                        snackbarMessage = "Moved \"${note.title}\" to Trash",
+                        snackbarUndoTrashEntry = trashed
+                    )
+                }
             }
-            postMessage("Deleted \"${note.title}\"")
         }
+    }
+
+    fun undoLastTrash() {
+        val entry = _uiState.value.snackbarUndoTrashEntry ?: return
+        restoreTrashEntry(entry)
+    }
+
+    fun cleanDuplicateGroup(keepId: String, groupNotes: List<NoteEntity>) {
+        val extras = groupNotes.filter { it.id != keepId }
+        if (extras.isEmpty()) return
+        viewModelScope.launch {
+            vaultRepo.moveNotesToTrash(extras, trashManager)
+            refreshTrash()
+            refreshVaultHealth()
+            postMessage("Moved ${extras.size} duplicate(s) to Trash")
+        }
+    }
+
+    fun cleanAllDuplicates() {
+        val extras = _uiState.value.healthReport.duplicateGroups.flatMap { group ->
+            group.notes.filter { it.id != group.recommendedKeepId }
+        }
+        if (extras.isEmpty()) return
+        viewModelScope.launch {
+            vaultRepo.moveNotesToTrash(extras, trashManager)
+            refreshTrash()
+            refreshVaultHealth()
+            postMessage("Moved ${extras.size} duplicate(s) to Trash")
+        }
+    }
+
+    fun cleanAllConflictCopies() {
+        val conflicts = _uiState.value.healthReport.conflictCopies
+        if (conflicts.isEmpty()) return
+        viewModelScope.launch {
+            vaultRepo.moveNotesToTrash(conflicts, trashManager)
+            refreshTrash()
+            refreshVaultHealth()
+            postMessage("Moved ${conflicts.size} conflict cop${if (conflicts.size == 1) "y" else "ies"} to Trash")
+        }
+    }
+
+    fun cleanAllEmptyStubs() {
+        val stubs = _uiState.value.healthReport.emptyStubs
+        if (stubs.isEmpty()) return
+        viewModelScope.launch {
+            vaultRepo.moveNotesToTrash(stubs, trashManager)
+            refreshTrash()
+            refreshVaultHealth()
+            postMessage("Moved ${stubs.size} empty note(s) to Trash")
+        }
+    }
+
+    fun restoreTrashEntry(entry: TrashEntry) {
+        viewModelScope.launch {
+            val restored = vaultRepo.restoreFromTrash(entry, trashManager)
+            refreshTrash()
+            refreshFolders()
+            refreshVaultHealth()
+            if (restored != null) {
+                postMessage("Restored \"${restored.title}\"")
+            } else {
+                postMessage("Could not restore \"${entry.originalTitle}\"")
+            }
+        }
+    }
+
+    fun deleteTrashForever(entry: TrashEntry) {
+        viewModelScope.launch {
+            trashManager.deleteForever(entry)
+            refreshTrash()
+            postMessage("Permanently deleted \"${entry.originalTitle}\"")
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            val removed = trashManager.emptyTrash()
+            refreshTrash()
+            postMessage(if (removed > 0) "Emptied Trash ($removed removed)" else "Trash is already empty")
+        }
+    }
+
+    fun createNoteFromBrokenLink(rawTitle: String) {
+        createNote(title = rawTitle.trim(), folderPath = "")
     }
 
     fun loadUnlinkedMentions(note: NoteEntity? = _uiState.value.activeNote) {
@@ -427,20 +671,54 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // SAF Folder Sync & Import/Export
+    // SAF Single-Vault Sync Lock, Auto-Sync & Import/Export
     fun onSyncFolderPicked(uri: Uri) {
         viewModelScope.launch {
+            val current = _uiState.value.syncSettings
+            if (current.isVaultLocked) {
+                postMessage("Unlink \"${current.folderName ?: "current vault"}\" first to connect another folder")
+                return@launch
+            }
             val displayName = safSyncManager.persistTreePermission(uri)
-            syncPrefs.setSyncFolder(uri.toString(), displayName)
-            postMessage("Connected sync folder \"$displayName\"")
+            val markerId = safSyncManager.readOrWriteVaultMarker(uri, UUID.randomUUID().toString())
+            syncPrefs.bindVaultFolder(uri.toString(), displayName, markerId)
+            postMessage("Locked sync to \"$displayName\"")
+            requestAutoSync(reason = "bind", force = true)
+        }
+    }
+
+    fun unlinkVault(clearLocalNotes: Boolean) {
+        autoSyncJob?.cancel()
+        viewModelScope.launch {
+            val previousUri = _uiState.value.syncSettings.folderUri
+            safSyncManager.releaseTreePermission(previousUri)
+            if (clearLocalNotes) {
+                flushPendingSaveNow()
+                val all = _uiState.value.notes
+                if (all.isNotEmpty()) {
+                    vaultRepo.moveNotesToTrash(all, trashManager)
+                    refreshTrash()
+                }
+                _uiState.update {
+                    it.copy(
+                        activeNote = null,
+                        activeNoteContent = "",
+                        destination = if (it.destination == WorkspaceDestination.EDITOR) WorkspaceDestination.SYNC else it.destination
+                    )
+                }
+            }
+            syncPrefs.unlinkVaultFolder()
+            refreshFolders()
+            refreshVaultHealth()
+            postMessage(
+                if (clearLocalNotes) "Vault unlinked and local notes moved to Trash"
+                else "Vault unlinked — local notes kept"
+            )
         }
     }
 
     fun disconnectSyncFolder() {
-        viewModelScope.launch {
-            syncPrefs.setSyncFolder(null, null)
-            postMessage("Disconnected sync folder")
-        }
+        unlinkVault(clearLocalNotes = false)
     }
 
     fun setSyncMode(mode: SyncMode) {
@@ -449,32 +727,174 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAutoSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            syncPrefs.setAutoSyncEnabled(enabled)
+            postMessage(if (enabled) "Auto-sync enabled" else "Auto-sync paused")
+        }
+    }
+
+    fun requestAutoSyncOnResume() {
+        requestAutoSync(reason = "resume", force = false)
+    }
+
+    private fun scheduleAutoSyncAfterEdit() {
+        val settings = _uiState.value.syncSettings
+        if (!settings.isVaultLocked || !settings.autoSyncEnabled) return
+        autoSyncJob?.cancel()
+        autoSyncJob = viewModelScope.launch {
+            delay(AUTO_SYNC_DEBOUNCE_MS)
+            requestAutoSync(reason = "edit", force = true)
+        }
+    }
+
+    private fun requestAutoSync(reason: String, force: Boolean) {
+        val current = _uiState.value
+        val settings = current.syncSettings
+        if (!current.isInitialized || !settings.isVaultLocked || !settings.autoSyncEnabled) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastAutoSyncAttemptMs) < AUTO_SYNC_COOLDOWN_MS) return
+        if (!force && settings.lastSyncTime > 0L && (now - settings.lastSyncTime) < AUTO_SYNC_COOLDOWN_MS) return
+        lastAutoSyncAttemptMs = now
+        executeSync(showCompletionToast = false)
+    }
+
     fun runFolderSync() {
         val settings = _uiState.value.syncSettings
-        val uriString = settings.folderUri
-        if (uriString == null) {
-            postMessage("Pick a sync folder first")
+        if (settings.folderUri == null) {
+            postMessage("Connect a vault folder first")
             return
         }
+        autoSyncJob?.cancel()
+        executeSync(showCompletionToast = true)
+    }
+
+    private fun executeSync(showCompletionToast: Boolean) {
+        viewModelScope.launch {
+            if (!syncMutex.tryLock()) return@launch
+            try {
+                val settings = _uiState.value.syncSettings
+                val uriString = settings.folderUri ?: return@launch
+                flushPendingSaveNow()
+                _uiState.update { it.copy(isSyncing = true) }
+                val report = safSyncManager.syncWithFolder(
+                    treeUriString = uriString,
+                    mode = settings.syncMode,
+                    lastSyncTime = settings.lastSyncTime,
+                    onBeforeOverwriteLocal = { relPath, existingContent ->
+                        val localNote = vaultRepo.findNoteByRelativePath(relPath)
+                        if (localNote != null) {
+                            historyManager.recordSnapshot(
+                                noteId = localNote.id,
+                                content = existingContent,
+                                reason = SnapshotReason.PRE_SYNC,
+                                force = true
+                            )
+                        }
+                    }
+                )
+                vaultRepo.rebuildFullIndex()
+                refreshFolders()
+                refreshTemplates()
+                refreshVaultHealth()
+                // Reload active note if it changed during sync
+                _uiState.value.activeNote?.let { act ->
+                    val fresh = vaultRepo.readNoteContent(act.relativePath)
+                    val freshSnaps = historyManager.listSnapshots(act.id)
+                    _uiState.update { it.copy(activeNoteContent = fresh, activeNoteSnapshots = freshSnaps) }
+                }
+                val syncTimestamp = if (report.errors == 0) System.currentTimeMillis() else settings.lastSyncTime
+                syncPrefs.recordSyncResult(syncTimestamp, report.summaryLine())
+                _uiState.update { it.copy(isSyncing = false, lastSyncReport = report) }
+                if (showCompletionToast || report.conflicts > 0 || report.errors > 0) {
+                    postMessage("Sync: ${report.summaryLine()}")
+                }
+            } finally {
+                syncMutex.unlock()
+            }
+        }
+    }
+
+    // Android Share Sheet Quick Capture
+    fun onShareIntentReceived(subject: String?, text: String?) {
+        val payload = TemplateResolver.parseShareIntent(subject, text) ?: return
         viewModelScope.launch {
             flushPendingSaveNow()
-            _uiState.update { it.copy(isSyncing = true) }
-            val report = safSyncManager.syncWithFolder(
-                treeUriString = uriString,
-                mode = settings.syncMode,
-                lastSyncTime = settings.lastSyncTime
-            )
-            vaultRepo.rebuildFullIndex()
+            refreshTemplates()
+            _uiState.update { it.copy(pendingSharePayload = payload) }
+        }
+    }
+
+    fun dismissShareCapture() {
+        _uiState.update { it.copy(pendingSharePayload = null) }
+    }
+
+    fun saveShareCapture(
+        title: String,
+        bodyText: String,
+        destination: ShareCaptureDestination,
+        template: TemplateItem?,
+        tags: List<String>,
+        openAfterSave: Boolean
+    ) {
+        val payload = _uiState.value.pendingSharePayload ?: return
+        viewModelScope.launch {
+            val cleanTitle = MarkdownParser.sanitizeFileName(title.ifBlank { payload.suggestedTitle })
+            val savedNote: NoteEntity = when (destination) {
+                ShareCaptureDestination.DAILY_NOTE -> {
+                    val daily = vaultRepo.openOrCreateDailyNote()
+                    val existing = vaultRepo.readNoteContent(daily.relativePath)
+                    historyManager.recordSnapshot(daily.id, existing, SnapshotReason.AUTO, force = true)
+                    val updated = TemplateResolver.appendClipToDailyContent(
+                        existingDailyContent = existing,
+                        title = cleanTitle,
+                        rawText = bodyText,
+                        extractedUrl = payload.extractedUrl,
+                        tags = tags
+                    )
+                    vaultRepo.saveNoteContent(daily, updated)
+                }
+                ShareCaptureDestination.TEMPLATE_NOTE -> {
+                    val chosen = template ?: _uiState.value.templates.first()
+                    val content = TemplateResolver.expandTemplate(
+                        templateContent = chosen.content,
+                        title = cleanTitle,
+                        sharedText = bodyText,
+                        sharedUrl = payload.extractedUrl,
+                        extraTags = tags
+                    )
+                    val created = vaultRepo.createNote(cleanTitle, folderPath = "Inbox", initialContent = content)
+                    historyManager.recordSnapshot(created.id, content, SnapshotReason.AUTO, force = true)
+                    created
+                }
+                ShareCaptureDestination.NEW_INBOX -> {
+                    val content = TemplateResolver.formatInboxClip(
+                        title = cleanTitle,
+                        rawText = bodyText,
+                        extractedUrl = payload.extractedUrl,
+                        tags = tags
+                    )
+                    val created = vaultRepo.createNote(cleanTitle, folderPath = "Inbox", initialContent = content)
+                    historyManager.recordSnapshot(created.id, content, SnapshotReason.AUTO, force = true)
+                    created
+                }
+            }
+
             refreshFolders()
-            // Reload active note if it changed during sync
-            _uiState.value.activeNote?.let { act ->
-                val fresh = vaultRepo.readNoteContent(act.relativePath)
+            refreshVaultHealth()
+            _uiState.update { it.copy(pendingSharePayload = null) }
+
+            if (openAfterSave) {
+                openNote(savedNote, startMode = EditorMode.PREVIEW)
+            } else if (_uiState.value.activeNote?.id == savedNote.id) {
+                val fresh = vaultRepo.readNoteContent(savedNote.relativePath)
                 _uiState.update { it.copy(activeNoteContent = fresh) }
             }
-            val syncTimestamp = if (report.errors == 0) System.currentTimeMillis() else settings.lastSyncTime
-            syncPrefs.recordSyncResult(syncTimestamp, report.summaryLine())
-            _uiState.update { it.copy(isSyncing = false, lastSyncReport = report) }
-            postMessage("Sync complete: ${report.summaryLine()}")
+            scheduleAutoSyncAfterEdit()
+            postMessage(
+                if (destination == ShareCaptureDestination.DAILY_NOTE) "Captured to Today's Daily Note"
+                else "Captured \"${savedNote.title}\" to Inbox"
+            )
         }
     }
 
@@ -550,12 +970,85 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openEditorCopilotSheet() = copilotCoordinator.openEditorSheet()
+
+    fun dismissEditorCopilotSheet() = copilotCoordinator.dismissEditorSheet()
+
+    fun toggleCopilotSheetIncludeActiveNote(include: Boolean) =
+        copilotCoordinator.toggleSheetIncludeActiveNote(include)
+
+    fun toggleCopilotSheetAttachedNote(noteId: String) =
+        copilotCoordinator.toggleSheetAttachedNote(noteId)
+
+    fun clearCopilotSheetConversation() = copilotCoordinator.clearSheetConversation()
+
+    fun toggleCopilotHubAttachedNote(noteId: String) =
+        copilotCoordinator.toggleHubAttachedNote(noteId)
+
+    fun setCopilotHubAttachedNotes(noteIds: List<String>) =
+        copilotCoordinator.setHubAttachedNotes(noteIds)
+
+    fun startNewCopilotSession() = copilotCoordinator.startNewSession()
+
+    fun selectCopilotSession(sessionId: String) = copilotCoordinator.selectSession(sessionId)
+
+    fun deleteCopilotSession(sessionId: String) = copilotCoordinator.deleteSession(sessionId)
+
+    fun saveCopilotConfiguration(
+        provider: CopilotProvider,
+        baseUrl: String,
+        modelName: String,
+        apiKeyInput: String?,
+        allowInsecureLocalHttp: Boolean
+    ) = copilotCoordinator.saveConfiguration(provider, baseUrl, modelName, apiKeyInput, allowInsecureLocalHttp)
+
+    fun clearCopilotApiKey() = copilotCoordinator.clearApiKey()
+
+    fun testCopilotConnection(
+        provider: CopilotProvider,
+        baseUrl: String,
+        modelName: String,
+        pendingKeyInput: String?,
+        allowInsecureLocalHttp: Boolean
+    ) = copilotCoordinator.testConnection(provider, baseUrl, modelName, pendingKeyInput, allowInsecureLocalHttp)
+
+    fun sendCopilotChatPrompt(prompt: String, fromEditorSheet: Boolean) =
+        copilotCoordinator.sendChatPrompt(prompt, fromEditorSheet)
+
+    fun runCopilotNoteAction(action: CopilotNoteAction) = copilotCoordinator.runNoteAction(action)
+
+    fun requestCopilotLinkAndTagSuggestions() = copilotCoordinator.requestLinkAndTagSuggestions()
+
+    fun applyCopilotDraftAction(mode: CopilotApplyMode) = copilotCoordinator.applyDraftAction(mode)
+
+    fun applyCopilotSuggestions(
+        selectedLinks: List<String>,
+        selectedTags: List<String>,
+        createMissingLinkedNotes: Boolean = false
+    ) = copilotCoordinator.applySuggestedLinksAndTags(selectedLinks, selectedTags, createMissingLinkedNotes)
+
+    fun saveCopilotReplyAsNote(markdown: String, suggestedTitle: String? = null) =
+        copilotCoordinator.saveReplyAsNote(markdown, suggestedTitle)
+
+    fun stopCopilotGeneration() = copilotCoordinator.stopGeneration()
+
+    fun dismissCopilotDraftAction() = copilotCoordinator.dismissDraftAction()
+
+    fun dismissCopilotSuggestions() = copilotCoordinator.dismissLinkTagSuggestions()
+
+    fun clearCopilotError() = copilotCoordinator.clearError()
+
     fun postMessage(msg: String) {
-        _uiState.update { it.copy(snackbarMessage = msg) }
+        _uiState.update { it.copy(snackbarMessage = msg, snackbarUndoTrashEntry = null) }
     }
 
     fun consumeSnackbar() {
-        _uiState.update { it.copy(snackbarMessage = null) }
+        _uiState.update { it.copy(snackbarMessage = null, snackbarUndoTrashEntry = null) }
+    }
+
+    companion object {
+        private const val AUTO_SYNC_COOLDOWN_MS = 60_000L
+        private const val AUTO_SYNC_DEBOUNCE_MS = 15_000L
     }
 }
 

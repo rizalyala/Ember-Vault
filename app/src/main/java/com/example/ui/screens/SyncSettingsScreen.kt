@@ -19,12 +19,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,11 +41,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +69,7 @@ import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.EspressoCanvas
 import com.example.ui.theme.EspressoCard
+import com.example.ui.theme.EspressoElevated
 import com.example.ui.theme.EspressoHairline
 import com.example.ui.theme.EspressoSidebar
 import com.example.ui.theme.OnAmber
@@ -80,14 +92,18 @@ fun SyncSettingsScreen(
     showMenuButton: Boolean,
     onOpenDrawer: () -> Unit,
     onPickSyncFolder: () -> Unit,
-    onDisconnectFolder: () -> Unit,
+    onUnlinkVault: (Boolean) -> Unit,
     onSelectSyncMode: (SyncMode) -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
     onRunSyncNow: () -> Unit,
     onImportMarkdown: () -> Unit,
     onRebuildIndex: () -> Unit,
+    onOpenVaultHealth: () -> Unit = {},
+    onOpenTrash: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val syncSettings = state.syncSettings
+    var showUnlinkDialog by remember { mutableStateOf(false) }
     val lastSyncLabel = remember(syncSettings.lastSyncTime) {
         if (syncSettings.lastSyncTime <= 0L) "Never"
         else SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(syncSettings.lastSyncTime))
@@ -156,79 +172,127 @@ fun SyncSettingsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 20.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(if (syncSettings.folderUri != null) SageSuccess else UmberMuted)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Local Folder Sync",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = PlusJakartaSansFontFamily,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = ParchmentPrimary
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(if (syncSettings.isVaultLocked) SageSuccess else UmberMuted)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Single-Vault Sync",
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontFamily = PlusJakartaSansFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = ParchmentPrimary
+                                )
+                            }
+                            if (syncSettings.isVaultLocked) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(SageSuccess.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = SageSuccess, modifier = Modifier.size(13.dp))
+                                    Text("Locked", style = MaterialTheme.typography.labelSmall, color = SageSuccess)
+                                }
+                            }
                         }
 
                         Text(
-                            text = if (syncSettings.folderUri != null) {
-                                "Connected to \"${syncSettings.folderName ?: "Selected Folder"}\"\nLast sync: $lastSyncLabel · ${syncSettings.lastSyncSummary}"
+                            text = if (syncSettings.isVaultLocked) {
+                                "Bound to \"${syncSettings.folderName ?: "Selected Folder"}\". Sync is locked to this single vault so separate folders can never mix.\nLast sync: $lastSyncLabel · ${syncSettings.lastSyncSummary}"
                             } else {
-                                "Choose any device folder (including Syncthing, Drive, or local Documents) to sync your plain .md vault using Android's folder picker. Concurrent edits create conflict copies safely."
+                                "Connect one device folder (local Documents, Syncthing, or Drive). EmberVault locks sync to that single vault until you explicitly unlink it."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = TaupeSecondary
                         )
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (!syncSettings.isVaultLocked) {
                             Button(
                                 onClick = onPickSyncFolder,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (syncSettings.folderUri == null) AmberPrimary else EspressoCard,
-                                    contentColor = if (syncSettings.folderUri == null) OnAmber else ParchmentPrimary
-                                ),
-                                modifier = Modifier.weight(1f).testTag("pick_sync_folder_button")
-                            ) {
-                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (syncSettings.folderUri == null) "Pick Folder" else "Change")
-                            }
-
-                            Button(
-                                onClick = onRunSyncNow,
-                                enabled = syncSettings.folderUri != null && !state.isSyncing,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = AmberPrimary,
                                     contentColor = OnAmber
                                 ),
-                                modifier = Modifier.weight(1f).testTag("sync_now_button")
+                                modifier = Modifier.fillMaxWidth().testTag("pick_sync_folder_button")
                             ) {
-                                if (state.isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = OnAmber
-                                    )
-                                } else {
-                                    Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                }
+                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (state.isSyncing) "Syncing…" else "Sync Now")
+                                Text("Connect Vault Folder")
                             }
-                        }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = onRunSyncNow,
+                                    enabled = !state.isSyncing,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AmberPrimary,
+                                        contentColor = OnAmber
+                                    ),
+                                    modifier = Modifier.weight(1f).testTag("sync_now_button")
+                                ) {
+                                    if (state.isSyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = OnAmber
+                                        )
+                                    } else {
+                                        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (state.isSyncing) "Syncing…" else "Sync Now")
+                                }
+                                OutlinedButton(
+                                    onClick = { showUnlinkDialog = true },
+                                    modifier = Modifier.weight(1f).testTag("disconnect_sync_folder_button")
+                                ) {
+                                    Icon(Icons.Filled.LinkOff, contentDescription = null, tint = TerracottaError, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Unlink Vault", color = TerracottaError)
+                                }
+                            }
 
-                        if (syncSettings.folderUri != null) {
-                            OutlinedButton(
-                                onClick = onDisconnectFolder,
-                                modifier = Modifier.fillMaxWidth().testTag("disconnect_sync_folder_button")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
                             ) {
-                                Icon(Icons.Filled.LinkOff, contentDescription = null, tint = TerracottaError, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Disconnect Folder", color = TerracottaError)
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = "Smart Auto-Sync",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = ParchmentPrimary
+                                    )
+                                    Text(
+                                        text = "Sync quietly on launch and shortly after edits save.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TaupeSecondary
+                                    )
+                                }
+                                Switch(
+                                    checked = syncSettings.autoSyncEnabled,
+                                    onCheckedChange = onToggleAutoSync,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = OnAmber,
+                                        checkedTrackColor = AmberPrimary
+                                    ),
+                                    modifier = Modifier.testTag("auto_sync_switch")
+                                )
                             }
                         }
                     }
@@ -364,6 +428,48 @@ fun SyncSettingsScreen(
                                 Text("Re-index", color = ParchmentPrimary)
                             }
                         }
+                        HorizontalDivider(color = EspressoHairline, modifier = Modifier.padding(top = 4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenVaultHealth)
+                                .padding(vertical = 10.dp)
+                                .testTag("sync_open_health_row")
+                        ) {
+                            Icon(Icons.Filled.HealthAndSafety, contentDescription = null, tint = if (state.healthReport.isSpotless) SageSuccess else AmberPrimary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Vault Health", style = MaterialTheme.typography.titleSmall, color = ParchmentPrimary)
+                                Text(
+                                    text = if (state.healthReport.isSpotless) "No duplicates or issues found" else "${state.healthReport.totalActionableIssues} item(s) to review",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TaupeSecondary
+                                )
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = UmberMuted)
+                        }
+                        HorizontalDivider(color = EspressoHairline)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenTrash)
+                                .padding(vertical = 10.dp)
+                                .testTag("sync_open_trash_row")
+                        ) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = CopperSecondary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Trash", style = MaterialTheme.typography.titleSmall, color = ParchmentPrimary)
+                                Text(
+                                    text = "${state.trashItems.size} item(s) · 30-day recovery",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TaupeSecondary
+                                )
+                            }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = UmberMuted)
+                        }
                         Text(
                             text = "Private Vault: ${state.vaultPathDisplay}",
                             style = MaterialTheme.typography.labelSmall,
@@ -375,6 +481,47 @@ fun SyncSettingsScreen(
                 }
             }
         }
+    }
+
+    if (showUnlinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnlinkDialog = false },
+            containerColor = EspressoElevated,
+            title = { Text("Unlink vault folder?", color = ParchmentPrimary) },
+            text = {
+                Text(
+                    "\"${syncSettings.folderName ?: "Current folder"}\" is currently locked for sync. Unlinking allows connecting a different folder.\n\nYou can keep your local notes or move them safely to Trash before linking a new vault.",
+                    color = TaupeSecondary
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            onUnlinkVault(true)
+                            showUnlinkDialog = false
+                        },
+                        modifier = Modifier.testTag("confirm_unlink_clear_button")
+                    ) {
+                        Text("Unlink & Trash Notes", color = TerracottaError)
+                    }
+                    TextButton(
+                        onClick = {
+                            onUnlinkVault(false)
+                            showUnlinkDialog = false
+                        },
+                        modifier = Modifier.testTag("confirm_unlink_keep_button")
+                    ) {
+                        Text("Unlink Only", color = AmberPrimary)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnlinkDialog = false }) {
+                    Text("Cancel", color = TaupeSecondary)
+                }
+            }
+        )
     }
 }
 

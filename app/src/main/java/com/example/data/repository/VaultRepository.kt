@@ -7,7 +7,13 @@ import com.example.data.local.NoteTagEntity
 import com.example.data.local.TagCount
 import com.example.data.local.VaultDao
 import com.example.data.parser.MarkdownParser
+import com.example.data.parser.TemplateItem
+import com.example.data.parser.TemplateResolver
+import com.example.data.parser.VaultHealthAnalyzer
+import com.example.data.parser.VaultHealthReport
 import com.example.data.storage.StarterContent
+import com.example.data.storage.TrashEntry
+import com.example.data.storage.TrashManager
 import com.example.data.storage.VaultFileManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -202,6 +208,48 @@ class VaultRepository(
         dao.deleteNoteCompletely(note.id, note.normalizedTitle)
     }
 
+    suspend fun moveNoteToTrash(note: NoteEntity, trashManager: TrashManager): TrashEntry =
+        withContext(Dispatchers.IO) {
+            val content = fileManager.readNote(note.relativePath)
+            val entry = trashManager.moveToTrash(note, content)
+            dao.deleteNoteCompletely(note.id, note.normalizedTitle)
+            entry
+        }
+
+    suspend fun moveNotesToTrash(notes: List<NoteEntity>, trashManager: TrashManager): List<TrashEntry> =
+        withContext(Dispatchers.IO) {
+            notes.map { note ->
+                val content = fileManager.readNote(note.relativePath)
+                val entry = trashManager.moveToTrash(note, content)
+                dao.deleteNoteCompletely(note.id, note.normalizedTitle)
+                entry
+            }
+        }
+
+    suspend fun restoreFromTrash(entry: TrashEntry, trashManager: TrashManager): NoteEntity? =
+        withContext(Dispatchers.IO) {
+            val restored = trashManager.restore(entry) ?: return@withContext null
+            val (relPath, content) = restored
+            val title = relPath.substringAfterLast('/').removeSuffix(".md")
+            val folder = relPath.substringBeforeLast('/', "")
+            indexSingleNote(
+                id = UUID.randomUUID().toString(),
+                relativePath = relPath,
+                title = title,
+                folderPath = folder,
+                content = content,
+                modifiedAt = System.currentTimeMillis(),
+                isPinned = false
+            )
+        }
+
+    suspend fun analyzeVaultHealth(): VaultHealthReport = withContext(Dispatchers.IO) {
+        val notes = dao.getAllNotes()
+        val links = dao.getAllLinks()
+        val contents = notes.associate { it.id to fileManager.readNote(it.relativePath) }
+        VaultHealthAnalyzer.analyze(notes = notes, links = links, contentsByNoteId = contents)
+    }
+
     suspend fun renameNote(note: NoteEntity, newRawTitle: String): RenameResult = withContext(Dispatchers.IO) {
         val newTitle = MarkdownParser.sanitizeFileName(newRawTitle)
         if (newTitle == note.title) return@withContext RenameResult(note, 0)
@@ -262,6 +310,14 @@ class VaultRepository(
 
     suspend fun findNoteByTitle(rawTitle: String): NoteEntity? = withContext(Dispatchers.IO) {
         dao.getNoteByNormalizedTitle(MarkdownParser.normalizeTitle(rawTitle))
+    }
+
+    suspend fun findNoteByRelativePath(relativePath: String): NoteEntity? = withContext(Dispatchers.IO) {
+        dao.getNoteByRelativePath(relativePath)
+    }
+
+    suspend fun loadTemplates(): List<TemplateItem> = withContext(Dispatchers.IO) {
+        TemplateResolver.loadTemplates(fileManager)
     }
 
     suspend fun findUnlinkedMentions(targetNote: NoteEntity): List<UnlinkedMention> = withContext(Dispatchers.IO) {

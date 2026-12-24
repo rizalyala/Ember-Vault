@@ -29,11 +29,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Palette
@@ -41,7 +44,10 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Palette
@@ -243,6 +249,30 @@ fun SidebarDrawerContent(
                     selected = state.destination == WorkspaceDestination.SNIPPETS,
                     testTag = "drawer_nav_snippets",
                     onClick = { onNavigate(WorkspaceDestination.SNIPPETS) }
+                )
+                DrawerNavItem(
+                    label = stringResource(R.string.nav_health),
+                    icon = if (state.destination == WorkspaceDestination.HEALTH) Icons.Filled.HealthAndSafety else Icons.Outlined.HealthAndSafety,
+                    selected = state.destination == WorkspaceDestination.HEALTH,
+                    badge = state.healthReport.totalActionableIssues.takeIf { it > 0 }?.toString(),
+                    testTag = "drawer_nav_health",
+                    onClick = { onNavigate(WorkspaceDestination.HEALTH) }
+                )
+                DrawerNavItem(
+                    label = stringResource(R.string.nav_trash),
+                    icon = if (state.destination == WorkspaceDestination.TRASH) Icons.Filled.DeleteOutline else Icons.Outlined.DeleteOutline,
+                    selected = state.destination == WorkspaceDestination.TRASH,
+                    badge = state.trashItems.size.takeIf { it > 0 }?.toString(),
+                    testTag = "drawer_nav_trash",
+                    onClick = { onNavigate(WorkspaceDestination.TRASH) }
+                )
+                DrawerNavItem(
+                    label = stringResource(R.string.nav_copilot),
+                    icon = if (state.destination == WorkspaceDestination.COPILOT) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome,
+                    selected = state.destination == WorkspaceDestination.COPILOT,
+                    badge = if (state.copilot.config.isReadyToRun) null else "Key",
+                    testTag = "drawer_nav_copilot",
+                    onClick = { onNavigate(WorkspaceDestination.COPILOT) }
                 )
                 DrawerNavItem(
                     label = stringResource(R.string.nav_sync),

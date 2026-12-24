@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HorizontalRule
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Link
@@ -89,9 +91,11 @@ import com.example.data.local.BacklinkRow
 import com.example.data.local.CssSnippetEntity
 import com.example.data.local.NoteLinkEntity
 import com.example.data.parser.MarkdownParser
+import com.example.data.storage.SnapshotEntry
 import com.example.ui.components.MarkdownPreviewWebView
 import com.example.ui.components.MarkdownSyntaxTransformation
 import com.example.ui.components.OutlineBottomSheet
+import com.example.ui.components.VersionHistoryBottomSheet
 import com.example.ui.state.EditorMode
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberContainer
@@ -130,11 +134,16 @@ fun NoteEditorScreen(
     onExportMarkdown: () -> Unit,
     onRequestDelete: () -> Unit,
     onOpenQuickSwitcher: () -> Unit = {},
+    onOpenCopilot: () -> Unit = {},
+    onReadSnapshot: suspend (SnapshotEntry) -> String? = { null },
+    onSaveManualSnapshot: () -> Unit = {},
+    onRestoreSnapshot: (SnapshotEntry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeNote = state.activeNote ?: return
     var menuExpanded by remember { mutableStateOf(false) }
     var showOutlineSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
 
     // Keep cursor selection synced nicely while avoiding clobbering mid-typing
     var textFieldValue by remember(activeNote.id) {
@@ -310,6 +319,16 @@ fun NoteEditorScreen(
             },
             actions = {
                 IconButton(
+                    onClick = onOpenCopilot,
+                    modifier = Modifier.testTag("editor_copilot_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = stringResource(R.string.cd_copilot),
+                        tint = AmberPrimary
+                    )
+                }
+                IconButton(
                     onClick = onOpenQuickSwitcher,
                     modifier = Modifier.testTag("editor_quick_switcher_button")
                 ) {
@@ -356,6 +375,15 @@ fun NoteEditorScreen(
                         containerColor = EspressoCard
                     ) {
                         DropdownMenuItem(
+                            text = { Text("Note Copilot", color = ParchmentPrimary) },
+                            leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, tint = AmberPrimary) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenCopilot()
+                            },
+                            modifier = Modifier.testTag("editor_menu_copilot")
+                        )
+                        DropdownMenuItem(
                             text = { Text("Rename Note", color = ParchmentPrimary) },
                             leadingIcon = { Icon(Icons.Filled.Edit, null, tint = AmberPrimary) },
                             onClick = {
@@ -378,6 +406,15 @@ fun NoteEditorScreen(
                                 menuExpanded = false
                                 onOpenLocalGraph()
                             }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Version History", color = ParchmentPrimary) },
+                            leadingIcon = { Icon(Icons.Filled.History, null, tint = AmberPrimary) },
+                            onClick = {
+                                menuExpanded = false
+                                showHistorySheet = true
+                            },
+                            modifier = Modifier.testTag("editor_menu_history")
                         )
                         DropdownMenuItem(
                             text = { Text("Export .md File", color = ParchmentPrimary) },
@@ -633,6 +670,18 @@ fun NoteEditorScreen(
                 }
             },
             onDismiss = { showOutlineSheet = false }
+        )
+    }
+
+    if (showHistorySheet) {
+        VersionHistoryBottomSheet(
+            noteTitle = activeNote.title,
+            currentContent = state.activeNoteContent,
+            snapshots = state.activeNoteSnapshots,
+            onReadSnapshot = onReadSnapshot,
+            onSaveManualSnapshot = onSaveManualSnapshot,
+            onRestoreSnapshot = onRestoreSnapshot,
+            onDismiss = { showHistorySheet = false }
         )
     }
 }

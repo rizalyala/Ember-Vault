@@ -18,6 +18,7 @@ class VaultFileManager(context: Context) {
     fun listAllMarkdownFiles(): List<DiskNoteFile> {
         if (!vaultRoot.exists()) return emptyList()
         return vaultRoot.walkTopDown()
+            .onEnter { dir -> dir == vaultRoot || !dir.name.startsWith(".") }
             .filter { it.isFile && it.extension.equals("md", ignoreCase = true) }
             .map { file ->
                 val relative = file.toRelativeString(vaultRoot).replace(File.separatorChar, '/')
@@ -38,6 +39,7 @@ class VaultFileManager(context: Context) {
     fun listFolders(): List<String> {
         if (!vaultRoot.exists()) return emptyList()
         return vaultRoot.walkTopDown()
+            .onEnter { dir -> dir == vaultRoot || !dir.name.startsWith(".") }
             .filter { it.isDirectory && it != vaultRoot }
             .map { it.toRelativeString(vaultRoot).replace(File.separatorChar, '/') }
             .sortedBy { it.lowercase() }

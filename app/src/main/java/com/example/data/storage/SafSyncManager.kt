@@ -67,10 +67,62 @@ class SafSyncManager(
             ?: "Synced Folder"
     }
 
+    fun releaseTreePermission(treeUriString: String?) {
+        if (treeUriString.isNullOrBlank()) return
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { resolver.releasePersistableUriPermission(Uri.parse(treeUriString), flags) }
+    }
+
+    /**
+     * Reads or creates a lightweight `.embervault_id` marker inside the root of a synced folder.
+     * Non-fatal if the storage provider denies dot-files.
+     */
+    suspend fun readOrWriteVaultMarker(treeUri: Uri, preferredVaultId: String): String =
+        withContext(Dispatchers.IO) {
+            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                ?: return@withContext preferredVaultId
+            val markerName = ".embervault_id"
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            )
+            val existingDocId = runCatching {
+                resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(1) == markerName) {
+                            return@use cursor.getString(0)
+                        }
+                    }
+                    null
+                }
+            }.getOrNull()
+
+            if (existingDocId != null) {
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existingDocId)
+                val existingId = runCatching { readRemoteText(docUri).trim() }.getOrNull()
+                if (!existingId.isNullOrBlank()) return@withContext existingId
+            }
+
+            runCatching {
+                val createdUri = DocumentsContract.createDocument(
+                    resolver,
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId),
+                    "text/plain",
+                    markerName
+                )
+                if (createdUri != null) {
+                    writeRemoteText(createdUri, preferredVaultId)
+                }
+            }
+            preferredVaultId
+        }
+
     suspend fun syncWithFolder(
         treeUriString: String,
         mode: SyncMode,
-        lastSyncTime: Long = 0L
+        lastSyncTime: Long = 0L,
+        onBeforeOverwriteLocal: (suspend (relativePath: String, existingContent: String) -> Unit)? = null
     ): SyncReport = withContext(Dispatchers.IO) {
         val treeUri = Uri.parse(treeUriString)
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
@@ -141,6 +193,7 @@ class SafSyncManager(
                                     details.add("↑ Updated remote $relPath")
                                 }
                                 SyncMode.PULL_ONLY -> {
+                                    onBeforeOverwriteLocal?.invoke(relPath, local.content)
                                     fileManager.writeNote(relPath, remoteContent, remote.lastModified)
                                     updatedLocal++
                                     details.add("↓ Updated local $relPath")
@@ -166,6 +219,7 @@ class SafSyncManager(
                                         updatedRemote++
                                         details.add("↑ Newer local → $relPath")
                                     } else {
+                                        onBeforeOverwriteLocal?.invoke(relPath, local.content)
                                         fileManager.writeNote(relPath, remoteContent, remote.lastModified)
                                         updatedLocal++
                                         details.add("↓ Newer remote → $relPath")

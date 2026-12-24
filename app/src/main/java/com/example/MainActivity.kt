@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,10 +24,13 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,19 +45,27 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.BacklinksBottomSheet
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.CopilotBottomSheet
 import com.example.ui.components.FloatingBottomPillBar
+import com.example.ui.components.QuickCaptureSheet
 import com.example.ui.components.QuickSwitcherDialog
 import com.example.ui.components.SidebarDrawerContent
 import com.example.ui.components.TextPromptDialog
+import com.example.ui.screens.CopilotHubScreen
 import com.example.ui.screens.CssSnippetsScreen
 import com.example.ui.screens.GraphViewScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesOverviewScreen
 import com.example.ui.screens.SyncSettingsScreen
 import com.example.ui.screens.TagsBrowserScreen
+import com.example.ui.screens.TrashBinScreen
+import com.example.ui.screens.VaultHealthScreen
 import com.example.ui.state.EditorMode
 import com.example.ui.state.WorkspaceDestination
 import com.example.ui.theme.AmberPrimary
@@ -75,10 +87,30 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
+        handleShareIntent(intent)
         setContent {
             EmberVaultTheme {
                 EmberVaultApp(viewModel = viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(incomingIntent: Intent?) {
+        if (incomingIntent?.action != Intent.ACTION_SEND) return
+        val type = incomingIntent.type.orEmpty()
+        if (!type.startsWith("text/")) return
+        val subject = incomingIntent.getStringExtra(Intent.EXTRA_SUBJECT)
+            ?: incomingIntent.getStringExtra(Intent.EXTRA_TITLE)
+        val text = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)
+        if (!text.isNullOrBlank() || !subject.isNullOrBlank()) {
+            viewModel.onShareIntentReceived(subject, text)
+            incomingIntent.action = Intent.ACTION_MAIN
         }
     }
 }
@@ -127,10 +159,35 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         }
     }
 
-    LaunchedEffect(state.snackbarMessage) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.requestAutoSyncOnResume()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(state.isInitialized, state.syncSettings.folderUri, state.syncSettings.autoSyncEnabled) {
+        if (state.isInitialized && state.syncSettings.isVaultLocked && state.syncSettings.autoSyncEnabled) {
+            viewModel.requestAutoSyncOnResume()
+        }
+    }
+
+    LaunchedEffect(state.snackbarMessage, state.snackbarUndoTrashEntry) {
         val message = state.snackbarMessage
         if (message != null) {
-            snackbarHostState.showSnackbar(message)
+            val undoEntry = state.snackbarUndoTrashEntry
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (undoEntry != null) "Undo" else null,
+                duration = if (undoEntry != null) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed && undoEntry != null) {
+                viewModel.restoreTrashEntry(undoEntry)
+            }
             viewModel.consumeSnackbar()
         }
     }
@@ -181,7 +238,8 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         }
 
         val workspaceContent: @Composable () -> Unit = {
-            val showPillBar = state.destination != WorkspaceDestination.EDITOR
+            val showPillBar = state.destination != WorkspaceDestination.EDITOR &&
+                state.destination != WorkspaceDestination.COPILOT
 
             Scaffold(
                 containerColor = EspressoCanvas,
@@ -263,7 +321,11 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                     exportMarkdownLauncher.launch(name)
                                 },
                                 onRequestDelete = { showDeleteDialog = true },
-                                onOpenQuickSwitcher = { viewModel.openQuickSwitcher() }
+                                onOpenQuickSwitcher = { viewModel.openQuickSwitcher() },
+                                onOpenCopilot = { viewModel.openEditorCopilotSheet() },
+                                onReadSnapshot = { entry -> viewModel.readSnapshotContent(entry.noteId, entry) },
+                                onSaveManualSnapshot = { viewModel.saveManualSnapshot() },
+                                onRestoreSnapshot = { entry -> viewModel.restoreSnapshot(entry) }
                             )
                         }
 
@@ -304,6 +366,60 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                             )
                         }
 
+                        WorkspaceDestination.HEALTH -> {
+                            VaultHealthScreen(
+                                state = state,
+                                showMenuButton = showMenu,
+                                onOpenDrawer = openDrawer,
+                                onRefresh = { viewModel.refreshVaultHealth() },
+                                onOpenNote = { viewModel.openNote(it, EditorMode.PREVIEW) },
+                                onMoveNoteToTrash = { viewModel.deleteNote(it) },
+                                onCleanDuplicateGroup = { keepId, notes -> viewModel.cleanDuplicateGroup(keepId, notes) },
+                                onCleanAllDuplicates = { viewModel.cleanAllDuplicates() },
+                                onCleanAllConflicts = { viewModel.cleanAllConflictCopies() },
+                                onCleanAllEmptyStubs = { viewModel.cleanAllEmptyStubs() },
+                                onCreateFromBrokenLink = { title -> viewModel.createNoteFromBrokenLink(title) },
+                                onOpenTrash = { viewModel.navigateTo(WorkspaceDestination.TRASH) }
+                            )
+                        }
+
+                        WorkspaceDestination.TRASH -> {
+                            TrashBinScreen(
+                                state = state,
+                                showMenuButton = showMenu,
+                                onOpenDrawer = openDrawer,
+                                onRestore = { viewModel.restoreTrashEntry(it) },
+                                onDeleteForever = { viewModel.deleteTrashForever(it) },
+                                onEmptyTrash = { viewModel.emptyTrash() }
+                            )
+                        }
+
+                        WorkspaceDestination.COPILOT -> {
+                            CopilotHubScreen(
+                                state = state,
+                                showMenuButton = showMenu,
+                                onOpenDrawer = openDrawer,
+                                onNewSession = { viewModel.startNewCopilotSession() },
+                                onSelectSession = { viewModel.selectCopilotSession(it) },
+                                onDeleteSession = { viewModel.deleteCopilotSession(it) },
+                                onToggleAttachedNote = { viewModel.toggleCopilotHubAttachedNote(it) },
+                                onSetAttachedNotes = { viewModel.setCopilotHubAttachedNotes(it) },
+                                onSendPrompt = { viewModel.sendCopilotChatPrompt(it, fromEditorSheet = false) },
+                                onStopGeneration = { viewModel.stopCopilotGeneration() },
+                                onCitationClick = { title -> viewModel.openOrPromptWikiLink(title) },
+                                onSaveReplyAsNote = { markdown -> viewModel.saveCopilotReplyAsNote(markdown) },
+                                onSaveConfiguration = { provider, baseUrl, modelName, apiKeyInput, allowLocal ->
+                                    viewModel.saveCopilotConfiguration(provider, baseUrl, modelName, apiKeyInput, allowLocal)
+                                },
+                                onTestConnection = { provider, baseUrl, modelName, apiKeyInput, allowLocal ->
+                                    viewModel.testCopilotConnection(provider, baseUrl, modelName, apiKeyInput, allowLocal)
+                                },
+                                onClearKey = { viewModel.clearCopilotApiKey() },
+                                onClearError = { viewModel.clearCopilotError() },
+                                onCopiedToast = { viewModel.postMessage("Copied Copilot response") }
+                            )
+                        }
+
                         WorkspaceDestination.SYNC -> {
                             SyncSettingsScreen(
                                 state = state,
@@ -312,13 +428,16 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                 showMenuButton = showMenu,
                                 onOpenDrawer = openDrawer,
                                 onPickSyncFolder = { pickSyncFolderLauncher.launch(null) },
-                                onDisconnectFolder = { viewModel.disconnectSyncFolder() },
+                                onUnlinkVault = { clearNotes -> viewModel.unlinkVault(clearNotes) },
                                 onSelectSyncMode = { viewModel.setSyncMode(it) },
+                                onToggleAutoSync = { viewModel.setAutoSyncEnabled(it) },
                                 onRunSyncNow = { viewModel.runFolderSync() },
                                 onImportMarkdown = {
                                     importMarkdownLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
                                 },
-                                onRebuildIndex = { viewModel.rebuildVaultIndex() }
+                                onRebuildIndex = { viewModel.rebuildVaultIndex() },
+                                onOpenVaultHealth = { viewModel.navigateTo(WorkspaceDestination.HEALTH) },
+                                onOpenTrash = { viewModel.navigateTo(WorkspaceDestination.TRASH) }
                             )
                         }
                     }
@@ -370,7 +489,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         )
     }
 
-    // New Note Dialog
+    // New Note Dialog (supports optional local Template)
     if (showNewNoteDialog) {
         TextPromptDialog(
             title = "New Markdown Note",
@@ -379,6 +498,11 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             secondaryInitialValue = state.activeFolderFilter.orEmpty(),
             confirmText = "Create",
             supportingNote = "Saved directly as a plain .md file inside your local vault.",
+            templates = state.templates,
+            onConfirmWithTemplate = { title, folder, template ->
+                showNewNoteDialog = false
+                viewModel.createNote(title = title, folderPath = folder, template = template)
+            },
             onConfirm = { title, folder ->
                 showNewNoteDialog = false
                 viewModel.createNote(title, folder)
@@ -418,12 +542,12 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         )
     }
 
-    // Delete Note Dialog
+    // Move Note to Trash Dialog
     if (showDeleteDialog && state.activeNote != null) {
         ConfirmActionDialog(
-            title = "Delete Note?",
-            message = "Remove \"${state.activeNote!!.relativePath}\" from your local vault? Inbound links to it will remain as dashed unresolved references.",
-            confirmText = "Delete",
+            title = "Move to Trash?",
+            message = "Move \"${state.activeNote!!.relativePath}\" to Trash? You can restore it for 30 days before automatic cleanup.",
+            confirmText = "Move to Trash",
             isDestructive = true,
             onConfirm = {
                 showDeleteDialog = false
@@ -461,6 +585,63 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             onOpenSnippets = { viewModel.navigateTo(WorkspaceDestination.SNIPPETS) },
             onOpenSync = { viewModel.navigateTo(WorkspaceDestination.SYNC) },
             onDismiss = { viewModel.closeQuickSwitcher() }
+        )
+    }
+
+    // Android Share Sheet Quick Capture Modal
+    state.pendingSharePayload?.let { payload ->
+        QuickCaptureSheet(
+            payload = payload,
+            templates = state.templates,
+            onSave = { title, bodyText, destination, template, tags, openAfterSave ->
+                viewModel.saveShareCapture(
+                    title = title,
+                    bodyText = bodyText,
+                    destination = destination,
+                    template = template,
+                    tags = tags,
+                    openAfterSave = openAfterSave
+                )
+            },
+            onDismiss = { viewModel.dismissShareCapture() }
+        )
+    }
+
+    // Editor Note Copilot Bottom Sheet
+    if (state.copilot.showEditorSheet && state.activeNote != null) {
+        CopilotBottomSheet(
+            state = state,
+            onToggleIncludeActiveNote = { viewModel.toggleCopilotSheetIncludeActiveNote(it) },
+            onToggleAttachedNote = { viewModel.toggleCopilotSheetAttachedNote(it) },
+            onSetAttachedNotes = { noteIds ->
+                val currentIds = state.copilot.sheetAttachedNoteIds.toSet()
+                val desiredIds = noteIds.toSet()
+                (currentIds - desiredIds).forEach { viewModel.toggleCopilotSheetAttachedNote(it) }
+                (desiredIds - currentIds).forEach { viewModel.toggleCopilotSheetAttachedNote(it) }
+            },
+            onRunNoteAction = { action -> viewModel.runCopilotNoteAction(action) },
+            onSuggestLinksAndTags = { viewModel.requestCopilotLinkAndTagSuggestions() },
+            onApplyDraftAction = { mode -> viewModel.applyCopilotDraftAction(mode) },
+            onDismissDraftAction = { viewModel.dismissCopilotDraftAction() },
+            onApplySuggestions = { links, tags, createMissing ->
+                viewModel.applyCopilotSuggestions(links, tags, createMissing)
+            },
+            onDismissSuggestions = { viewModel.dismissCopilotSuggestions() },
+            onSendPrompt = { prompt -> viewModel.sendCopilotChatPrompt(prompt, fromEditorSheet = true) },
+            onStopGeneration = { viewModel.stopCopilotGeneration() },
+            onClearConversation = { viewModel.clearCopilotSheetConversation() },
+            onCitationClick = { title -> viewModel.openOrPromptWikiLink(title) },
+            onSaveReplyAsNote = { markdown -> viewModel.saveCopilotReplyAsNote(markdown) },
+            onSaveConfiguration = { provider, baseUrl, modelName, apiKeyInput, allowLocal ->
+                viewModel.saveCopilotConfiguration(provider, baseUrl, modelName, apiKeyInput, allowLocal)
+            },
+            onTestConnection = { provider, baseUrl, modelName, apiKeyInput, allowLocal ->
+                viewModel.testCopilotConnection(provider, baseUrl, modelName, apiKeyInput, allowLocal)
+            },
+            onClearKey = { viewModel.clearCopilotApiKey() },
+            onClearError = { viewModel.clearCopilotError() },
+            onCopiedToast = { viewModel.postMessage("Copied Copilot response") },
+            onDismiss = { viewModel.dismissEditorCopilotSheet() }
         )
     }
 }
