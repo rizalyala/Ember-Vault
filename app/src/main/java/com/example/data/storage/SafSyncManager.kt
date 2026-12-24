@@ -1,0 +1,299 @@
+package com.example.data.storage
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import com.example.data.parser.MarkdownParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class SyncReport(
+    val pushed: Int = 0,
+    val pulled: Int = 0,
+    val updatedLocal: Int = 0,
+    val updatedRemote: Int = 0,
+    val unchanged: Int = 0,
+    val conflicts: Int = 0,
+    val errors: Int = 0,
+    val details: List<String> = emptyList()
+) {
+    fun summaryLine(): String {
+        val parts = mutableListOf<String>()
+        if (pushed + updatedRemote > 0) parts.add("${pushed + updatedRemote} pushed")
+        if (pulled + updatedLocal > 0) parts.add("${pulled + updatedLocal} pulled")
+        if (conflicts > 0) parts.add("$conflicts conflict(s) saved")
+        if (unchanged > 0) parts.add("$unchanged unchanged")
+        if (errors > 0) parts.add("$errors errors")
+        return if (parts.isEmpty()) "Vault already up to date" else parts.joinToString(" · ")
+    }
+}
+
+private data class RemoteDocEntry(
+    val docId: String,
+    val uri: Uri,
+    val relativePath: String,
+    val lastModified: Long,
+    val mimeType: String
+)
+
+class SafSyncManager(
+    private val context: Context,
+    private val fileManager: VaultFileManager
+) {
+    private val resolver = context.contentResolver
+
+    fun persistTreePermission(uri: Uri): String {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { resolver.takePersistableUriPermission(uri, flags) }
+        return resolveFolderDisplayName(uri)
+    }
+
+    fun resolveFolderDisplayName(treeUri: Uri): String {
+        return runCatching {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            resolver.query(docUri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: treeUri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')
+            ?: "Synced Folder"
+    }
+
+    suspend fun syncWithFolder(
+        treeUriString: String,
+        mode: SyncMode,
+        lastSyncTime: Long = 0L
+    ): SyncReport = withContext(Dispatchers.IO) {
+        val treeUri = Uri.parse(treeUriString)
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
+            .getOrElse {
+                return@withContext SyncReport(errors = 1, details = listOf("Invalid folder permission URI."))
+            }
+
+        var pushed = 0
+        var pulled = 0
+        var updatedLocal = 0
+        var updatedRemote = 0
+        var unchanged = 0
+        var conflicts = 0
+        var errors = 0
+        val details = mutableListOf<String>()
+        val conflictStamp = SimpleDateFormat("yyyy-MM-dd HHmmss", Locale.US).format(Date())
+
+        val localMap = fileManager.listAllMarkdownFiles().associateBy { it.relativePath }
+        val remoteDocs = mutableMapOf<String, RemoteDocEntry>()
+        val remoteFolders = mutableMapOf<String, String>() // relativePath -> docId
+        remoteFolders[""] = rootDocId
+
+        walkRemoteTree(treeUri, rootDocId, "", remoteDocs, remoteFolders)
+
+        val allPaths = (localMap.keys + remoteDocs.keys).sorted()
+        for (relPath in allPaths) {
+            val local = localMap[relPath]
+            val remote = remoteDocs[relPath]
+
+            runCatching {
+                when {
+                    local != null && remote == null -> {
+                        if (mode == SyncMode.PUSH_ONLY || mode == SyncMode.MERGE_NEWEST) {
+                            val parentDocId = ensureRemoteFolders(treeUri, relPath.substringBeforeLast('/', ""), remoteFolders)
+                            val fileName = relPath.substringAfterLast('/')
+                            val createdUri = DocumentsContract.createDocument(
+                                resolver,
+                                DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId),
+                                "text/markdown",
+                                fileName
+                            ) ?: error("Could not create $fileName")
+                            writeRemoteText(createdUri, local.content)
+                            pushed++
+                            details.add("↑ Pushed $relPath")
+                        }
+                    }
+
+                    local == null && remote != null -> {
+                        if (mode == SyncMode.PULL_ONLY || mode == SyncMode.MERGE_NEWEST) {
+                            val remoteContent = readRemoteText(remote.uri)
+                            fileManager.writeNote(relPath, remoteContent, remote.lastModified)
+                            pulled++
+                            details.add("↓ Pulled $relPath")
+                        }
+                    }
+
+                    local != null && remote != null -> {
+                        val remoteContent = readRemoteText(remote.uri)
+                        val localHash = MarkdownParser.sha256(local.content)
+                        val remoteHash = MarkdownParser.sha256(remoteContent)
+                        if (localHash == remoteHash) {
+                            unchanged++
+                        } else {
+                            when (mode) {
+                                SyncMode.PUSH_ONLY -> {
+                                    writeRemoteText(remote.uri, local.content)
+                                    updatedRemote++
+                                    details.add("↑ Updated remote $relPath")
+                                }
+                                SyncMode.PULL_ONLY -> {
+                                    fileManager.writeNote(relPath, remoteContent, remote.lastModified)
+                                    updatedLocal++
+                                    details.add("↓ Updated local $relPath")
+                                }
+                                SyncMode.MERGE_NEWEST -> {
+                                    val bothModifiedAfterSync = lastSyncTime > 0L &&
+                                        local.lastModified > lastSyncTime + 2000L &&
+                                        remote.lastModified > lastSyncTime + 2000L
+                                    if (bothModifiedAfterSync) {
+                                        // Preserve BOTH versions safely without overwriting any prior conflict copy
+                                        val basePath = relPath.removeSuffix(".md")
+                                        var candidate = "$basePath (conflict $conflictStamp).md"
+                                        var counter = 2
+                                        while (localMap.containsKey(candidate)) {
+                                            candidate = "$basePath (conflict $conflictStamp #$counter).md"
+                                            counter++
+                                        }
+                                        fileManager.writeNote(candidate, remoteContent, remote.lastModified)
+                                        conflicts++
+                                        details.add("⚠ Conflict saved: $candidate")
+                                    } else if (local.lastModified >= remote.lastModified) {
+                                        writeRemoteText(remote.uri, local.content)
+                                        updatedRemote++
+                                        details.add("↑ Newer local → $relPath")
+                                    } else {
+                                        fileManager.writeNote(relPath, remoteContent, remote.lastModified)
+                                        updatedLocal++
+                                        details.add("↓ Newer remote → $relPath")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                errors++
+                details.add("! Error on $relPath: ${err.localizedMessage ?: "I/O failure"}")
+            }
+        }
+
+        SyncReport(
+            pushed = pushed,
+            pulled = pulled,
+            updatedLocal = updatedLocal,
+            updatedRemote = updatedRemote,
+            unchanged = unchanged,
+            conflicts = conflicts,
+            errors = errors,
+            details = details.take(40)
+        )
+    }
+
+    suspend fun importSingleMarkdown(uri: Uri): Pair<String, String>? = withContext(Dispatchers.IO) {
+        runCatching {
+            var displayName = "Imported Note.md"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    displayName = cursor.getString(0) ?: displayName
+                }
+            }
+            val text = readRemoteText(uri)
+            val safeName = MarkdownParser.sanitizeFileName(displayName.removeSuffix(".md"))
+            safeName to text
+        }.getOrNull()
+    }
+
+    suspend fun exportSingleMarkdown(uri: Uri, content: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            writeRemoteText(uri, content)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun walkRemoteTree(
+        treeUri: Uri,
+        parentDocId: String,
+        parentRelative: String,
+        docsOut: MutableMap<String, RemoteDocEntry>,
+        foldersOut: MutableMap<String, String>
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        )
+        runCatching {
+            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    if (name.startsWith(".")) continue
+                    val mime = cursor.getString(2).orEmpty()
+                    val modified = cursor.getLong(3)
+                    val rel = if (parentRelative.isEmpty()) name else "$parentRelative/$name"
+
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        foldersOut[rel] = docId
+                        walkRemoteTree(treeUri, docId, rel, docsOut, foldersOut)
+                    } else if (name.endsWith(".md", ignoreCase = true) || mime == "text/markdown") {
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        docsOut[rel] = RemoteDocEntry(
+                            docId = docId,
+                            uri = docUri,
+                            relativePath = rel,
+                            lastModified = modified,
+                            mimeType = mime
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureRemoteFolders(
+        treeUri: Uri,
+        folderPath: String,
+        foldersMap: MutableMap<String, String>
+    ): String {
+        val clean = fileManager.normalizeRelativePath(folderPath)
+        if (clean.isEmpty()) return foldersMap[""] ?: error("Root folder missing")
+        foldersMap[clean]?.let { return it }
+
+        var currentPath = ""
+        var parentDocId = foldersMap[""] ?: error("Root folder missing")
+        for (segment in clean.split('/')) {
+            currentPath = if (currentPath.isEmpty()) segment else "$currentPath/$segment"
+            val existing = foldersMap[currentPath]
+            if (existing != null) {
+                parentDocId = existing
+            } else {
+                val created = DocumentsContract.createDocument(
+                    resolver,
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId),
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    segment
+                ) ?: error("Unable to create folder $segment")
+                val newDocId = DocumentsContract.getDocumentId(created)
+                foldersMap[currentPath] = newDocId
+                parentDocId = newDocId
+            }
+        }
+        return parentDocId
+    }
+
+    private fun readRemoteText(uri: Uri): String {
+        return resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+    }
+
+    private fun writeRemoteText(uri: Uri, content: String) {
+        resolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+            writer.write(content)
+        } ?: error("Cannot open output stream for $uri")
+    }
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Preserve private local Markdown vault and CSS snippets -->
+    <include domain="file" path="vault/" />
+    <include domain="file" path="snippets/" />
+    <!-- Preserve Room index database (automatically rebuilt if missing) -->
+    <include domain="database" path="embervault_index.db" />
+    <!-- Device-bound SAF tree permissions should be re-picked after restore -->
+    <exclude domain="file" path="datastore/" />
+</full-backup-content>

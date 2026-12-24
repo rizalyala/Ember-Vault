@@ -1,0 +1,64 @@
+package com.example.ui.state
+
+import com.example.data.local.NoteEntity
+import com.example.data.local.NoteLinkEntity
+import com.example.data.local.TagCount
+import com.example.data.repository.SearchResultItem
+import com.example.data.repository.UnlinkedMention
+import com.example.data.storage.SyncReport
+import com.example.data.storage.SyncSettings
+
+enum class WorkspaceDestination {
+    NOTES,
+    EDITOR,
+    GRAPH,
+    TAGS,
+    SNIPPETS,
+    SYNC
+}
+
+enum class EditorMode {
+    WRITE,
+    PREVIEW,
+    SPLIT
+}
+
+data class GraphFilterState(
+    val localOnly: Boolean = false,
+    val showOrphans: Boolean = true,
+    val showUnresolved: Boolean = true,
+    val showLabels: Boolean = true,
+    val tagFilter: String? = null,
+    val folderFilter: String? = null
+)
+
+data class VaultUiState(
+    val isInitialized: Boolean = false,
+    val destination: WorkspaceDestination = WorkspaceDestination.NOTES,
+    val previousDestination: WorkspaceDestination = WorkspaceDestination.NOTES,
+    val editorMode: EditorMode = EditorMode.PREVIEW,
+    val notes: List<NoteEntity> = emptyList(),
+    val folders: List<String> = emptyList(),
+    val tags: List<TagCount> = emptyList(),
+    val noteTagsMap: Map<String, Set<String>> = emptyMap(),
+    val searchQuery: String = "",
+    val activeTagFilter: String? = null,
+    val activeFolderFilter: String? = null,
+    val activeNote: NoteEntity? = null,
+    val activeNoteContent: String = "",
+    val activeNoteOutgoingLinks: List<NoteLinkEntity> = emptyList(),
+    val activeNoteBacklinksCount: Int = 0,
+    val unlinkedMentions: List<UnlinkedMention> = emptyList(),
+    val isSaving: Boolean = false,
+    val lastSavedTime: Long = 0L,
+    val vaultPathDisplay: String = "",
+    val syncSettings: SyncSettings = SyncSettings(),
+    val isSyncing: Boolean = false,
+    val lastSyncReport: SyncReport? = null,
+    val graphFilter: GraphFilterState = GraphFilterState(),
+    val pendingUnresolvedTitle: String? = null,
+    val isQuickSwitcherOpen: Boolean = false,
+    val quickSwitcherQuery: String = "",
+    val quickSwitcherResults: List<SearchResultItem> = emptyList(),
+    val snackbarMessage: String? = null
+)
