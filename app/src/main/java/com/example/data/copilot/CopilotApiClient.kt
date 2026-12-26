@@ -14,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -25,6 +26,11 @@ data class CopilotTurn(
 sealed class CopilotApiResult {
     data class Success(val text: String) : CopilotApiResult()
     data class Error(val message: String, val isAuthError: Boolean = false) : CopilotApiResult()
+}
+
+sealed class AssistantModelsResult {
+    data class Success(val models: List<AssistantModelOption>, val usedFallback: Boolean = false) : AssistantModelsResult()
+    data class Error(val message: String, val isAuthError: Boolean = false) : AssistantModelsResult()
 }
 
 class CopilotApiClient(
@@ -43,28 +49,20 @@ class CopilotApiClient(
         maxOutputTokens: Int = 2048
     ): CopilotApiResult = withContext(Dispatchers.IO) {
         val cleanKey = apiKey?.trim().orEmpty()
-        if (cleanKey.isEmpty() && !config.provider.supportsBlankKey) {
+        if (cleanKey.isEmpty()) {
             return@withContext CopilotApiResult.Error(
                 message = "No API key configured for ${config.provider.label}.",
                 isAuthError = true
             )
         }
-        val validation = CopilotPromptBuilder.validateEndpointUrl(
-            rawUrl = config.baseUrl,
-            allowLocalHttp = config.allowInsecureLocalHttp || config.provider == CopilotProvider.CUSTOM
-        )
-        val validBaseUrl = when (validation) {
-            is EndpointValidation.Valid -> validation.normalizedBaseUrl
-            is EndpointValidation.Invalid -> return@withContext CopilotApiResult.Error(validation.reason)
-        }
         val cleanModel = config.modelName.trim()
         if (cleanModel.isEmpty()) {
-            return@withContext CopilotApiResult.Error("Model name cannot be empty.")
+            return@withContext CopilotApiResult.Error("Select a model in Assistant Settings first.")
         }
 
         val request = when (config.provider.protocol) {
             CopilotProtocol.GEMINI -> buildGeminiRequest(
-                baseUrl = validBaseUrl,
+                baseUrl = config.provider.defaultBaseUrl,
                 modelName = cleanModel,
                 apiKey = cleanKey,
                 systemInstruction = systemInstruction,
@@ -72,7 +70,7 @@ class CopilotApiClient(
                 maxOutputTokens = maxOutputTokens
             )
             CopilotProtocol.OPENAI_COMPATIBLE -> buildOpenAiRequest(
-                baseUrl = validBaseUrl,
+                baseUrl = config.provider.defaultBaseUrl,
                 modelName = cleanModel,
                 apiKey = cleanKey,
                 systemInstruction = systemInstruction,
@@ -81,17 +79,197 @@ class CopilotApiClient(
             )
         }
 
-        executeRequest(request, config.provider.protocol)
+        executeCompletionRequest(request, config.provider.protocol)
     }
 
-    suspend fun testConnection(config: CopilotConfig, apiKey: String?): CopilotApiResult {
-        return generateReply(
-            config = config,
-            apiKey = apiKey,
-            systemInstruction = "Respond concisely.",
-            turns = listOf(CopilotTurn(CopilotMessageRole.USER, "Reply with OK.")),
-            maxOutputTokens = 24
-        )
+    suspend fun fetchAvailableModels(
+        provider: CopilotProvider,
+        apiKey: String?
+    ): AssistantModelsResult = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey?.trim().orEmpty()
+        if (cleanKey.isEmpty()) {
+            return@withContext AssistantModelsResult.Error(
+                message = "Paste your API key first to load models.",
+                isAuthError = true
+            )
+        }
+
+        // For OpenRouter, verify the API key explicitly via /auth/key first since /models is public
+        if (provider == CopilotProvider.OPENROUTER) {
+            val authReq = Request.Builder()
+                .url("${provider.defaultBaseUrl}/key")
+                .addHeader("Authorization", "Bearer $cleanKey")
+                .get()
+                .build()
+            val authRes = executeRawGet(authReq)
+            if (authRes.isFailure) {
+                return@withContext AssistantModelsResult.Error(
+                    authRes.exceptionOrNull()?.message ?: "Unable to verify OpenRouter key."
+                )
+            }
+            val (code, body) = authRes.getOrThrow()
+            if (code == 401 || code == 403) {
+                return@withContext AssistantModelsResult.Error(
+                    message = parseProviderError(code, body),
+                    isAuthError = true
+                )
+            }
+        }
+
+        val request = buildListModelsRequest(provider, cleanKey)
+        val rawResult = executeRawGet(request)
+        if (rawResult.isFailure) {
+            return@withContext AssistantModelsResult.Success(
+                models = provider.curatedModels,
+                usedFallback = true
+            )
+        }
+
+        val (statusCode, body) = rawResult.getOrThrow()
+        if (statusCode == 401 || statusCode == 403) {
+            return@withContext AssistantModelsResult.Error(
+                message = parseProviderError(statusCode, body),
+                isAuthError = true
+            )
+        }
+        if (statusCode !in 200..299) {
+            return@withContext AssistantModelsResult.Success(
+                models = provider.curatedModels,
+                usedFallback = true
+            )
+        }
+
+        val liveModels = parseModelsResponse(provider, body)
+        if (liveModels.isEmpty()) {
+            AssistantModelsResult.Success(models = provider.curatedModels, usedFallback = true)
+        } else {
+            AssistantModelsResult.Success(models = liveModels, usedFallback = false)
+        }
+    }
+
+    internal fun buildListModelsRequest(provider: CopilotProvider, apiKey: String): Request {
+        val builder = Request.Builder().get()
+        return when (provider) {
+            CopilotProvider.GEMINI -> builder
+                .url("${provider.defaultBaseUrl}/models?pageSize=50")
+                .addHeader("x-goog-api-key", apiKey)
+                .build()
+            CopilotProvider.OPENAI,
+            CopilotProvider.OPENROUTER -> builder
+                .url("${provider.defaultBaseUrl}/models")
+                .addHeader("Authorization", "Bearer $apiKey")
+                .addHeader("X-Title", "EmberVault")
+                .build()
+        }
+    }
+
+    internal fun parseModelsResponse(provider: CopilotProvider, body: String): List<AssistantModelOption> {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        return when (provider) {
+            CopilotProvider.GEMINI -> {
+                val arr = json.optJSONArray("models") ?: return emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val methods = item.optJSONArray("supportedGenerationMethods")
+                        val supportsGenerate = (0 until (methods?.length() ?: 0)).any { idx ->
+                            methods?.optString(idx) == "generateContent"
+                        }
+                        if (!supportsGenerate) continue
+                        val rawName = item.optString("name").removePrefix("models/").trim()
+                        if (rawName.isBlank() || rawName.contains("embedding", ignoreCase = true)) continue
+                        val display = item.optString("displayName").trim().ifBlank { rawName }
+                        add(AssistantModelOption(id = rawName, displayName = display, isLiveFetched = true))
+                    }
+                }
+                    .distinctBy { it.id }
+                    .sortedByDescending { geminiSortPriority(it.id) }
+                    .take(20)
+            }
+            CopilotProvider.OPENAI -> {
+                val arr = json.optJSONArray("data") ?: return emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id").trim()
+                        if (id.isBlank()) continue
+                        if (!isOpenAiChatModel(id)) continue
+                        add(AssistantModelOption(id = id, displayName = formatOpenAiDisplayName(id), isLiveFetched = true))
+                    }
+                }
+                    .distinctBy { it.id }
+                    .sortedByDescending { openAiSortPriority(it.id) }
+                    .take(20)
+            }
+            CopilotProvider.OPENROUTER -> {
+                val arr = json.optJSONArray("data") ?: return emptyList()
+                val preferredOrder = listOf(
+                    "anthropic/claude-3.5-sonnet",
+                    "anthropic/claude-3.7-sonnet",
+                    "openai/gpt-4o-mini",
+                    "openai/gpt-4o",
+                    "google/gemini-2.5-flash",
+                    "google/gemini-2.5-pro",
+                    "deepseek/deepseek-chat",
+                    "meta-llama/llama-3.3-70b-instruct"
+                )
+                val parsed = buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id").trim()
+                        if (id.isBlank()) continue
+                        val name = item.optString("name").trim().ifBlank { id }
+                        add(AssistantModelOption(id = id, displayName = name, isLiveFetched = true))
+                    }
+                }.distinctBy { it.id }
+
+                val byId = parsed.associateBy { it.id }
+                val prioritized = preferredOrder.mapNotNull { byId[it] }
+                val remaining = parsed.filterNot { it.id in preferredOrder }.take(15)
+                (prioritized + remaining).take(20)
+            }
+        }
+    }
+
+    private fun geminiSortPriority(id: String): Int {
+        val low = id.lowercase(Locale.ROOT)
+        return when {
+            low.startsWith("gemini-2.5-flash") && !low.contains("lite") -> 100
+            low.startsWith("gemini-2.5-pro") -> 95
+            low.startsWith("gemini-2.5-flash-lite") -> 90
+            low.startsWith("gemini-2.0-flash") -> 80
+            low.contains("gemini-1.5-pro") -> 70
+            low.contains("gemini-1.5-flash") -> 65
+            low.startsWith("gemini-") -> 50
+            else -> 10
+        }
+    }
+
+    private fun isOpenAiChatModel(id: String): Boolean {
+        val low = id.lowercase(Locale.ROOT)
+        val blocked = listOf("embedding", "whisper", "tts", "dall-e", "moderation", "audio", "realtime", "transcribe", "search", "instruct", "image")
+        if (blocked.any { low.contains(it) }) return false
+        return low.startsWith("gpt-") || low.startsWith("o1") || low.startsWith("o3") || low.startsWith("o4") || low.startsWith("chatgpt-")
+    }
+
+    private fun openAiSortPriority(id: String): Int {
+        val low = id.lowercase(Locale.ROOT)
+        return when {
+            low == "gpt-4o-mini" -> 100
+            low == "gpt-4o" -> 95
+            low.startsWith("gpt-4.1-mini") -> 90
+            low.startsWith("gpt-4.1") -> 85
+            low.startsWith("o4-mini") -> 80
+            low.startsWith("o3") -> 75
+            low.startsWith("gpt-4") -> 60
+            else -> 30
+        }
+    }
+
+    private fun formatOpenAiDisplayName(id: String): String {
+        return id.replace("gpt-", "GPT-")
+            .replace("-mini", " mini")
+            .replace("-nano", " nano")
     }
 
     internal fun buildGeminiRequest(
@@ -154,11 +332,7 @@ class CopilotApiClient(
         turns: List<CopilotTurn>,
         maxOutputTokens: Int
     ): Request {
-        val endpoint = if (baseUrl.endsWith("/chat/completions")) {
-            baseUrl
-        } else {
-            "$baseUrl/chat/completions"
-        }
+        val endpoint = "$baseUrl/chat/completions"
 
         val messages = JSONArray()
         if (systemInstruction.isNotBlank()) {
@@ -185,19 +359,36 @@ class CopilotApiClient(
             put("max_tokens", maxOutputTokens)
         }
 
-        val builder = Request.Builder()
+        return Request.Builder()
             .url(endpoint)
             .addHeader("Content-Type", "application/json")
             .addHeader("X-Title", "EmberVault")
+            .addHeader("Authorization", "Bearer $apiKey")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-
-        if (apiKey.isNotBlank()) {
-            builder.addHeader("Authorization", "Bearer $apiKey")
-        }
-        return builder.build()
+            .build()
     }
 
-    private suspend fun executeRequest(request: Request, protocol: CopilotProtocol): CopilotApiResult =
+    private suspend fun executeRawGet(request: Request): Result<Pair<Int, String>> =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!cont.isCancelled) {
+                        cont.resume(Result.failure(e))
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        val body = runCatching { res.body?.string().orEmpty() }.getOrDefault("")
+                        cont.resume(Result.success(res.code to body))
+                    }
+                }
+            })
+        }
+
+    private suspend fun executeCompletionRequest(request: Request, protocol: CopilotProtocol): CopilotApiResult =
         suspendCancellableCoroutine { cont ->
             val call = httpClient.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
@@ -288,7 +479,7 @@ class CopilotApiClient(
 
         return when (code) {
             401, 403 -> jsonMsg ?: "Authentication failed (HTTP $code). Check your API key in Settings."
-            404 -> jsonMsg ?: "Model or endpoint not found (HTTP 404). Verify model ID and base URL."
+            404 -> jsonMsg ?: "Model not found (HTTP 404). Pick another model in Assistant Settings."
             429 -> jsonMsg ?: "Rate limit or quota reached (HTTP 429). Try again shortly."
             else -> jsonMsg ?: "Provider returned HTTP $code."
         }

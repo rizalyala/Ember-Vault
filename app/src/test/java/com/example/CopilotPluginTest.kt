@@ -18,7 +18,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -50,26 +49,71 @@ class CopilotPluginTest {
     }
 
     @Test
-    fun `validateEndpointUrl enforces HTTPS for remote endpoints and allows local HTTP when opted in`() {
+    fun `detectFromApiKey recognizes Gemini OpenRouter and OpenAI key prefixes`() {
+        assertEquals(CopilotProvider.GEMINI, CopilotProvider.detectFromApiKey("AIzaSyDummyKey123"))
+        assertEquals(CopilotProvider.OPENROUTER, CopilotProvider.detectFromApiKey("sk-or-v1-abc123"))
+        assertEquals(CopilotProvider.OPENAI, CopilotProvider.detectFromApiKey("sk-proj-abc123"))
+        assertNull(CopilotProvider.detectFromApiKey("unknown-key-format"))
+        assertNull(CopilotProvider.detectFromApiKey("   "))
+    }
+
+    @Test
+    fun `parseModelsResponse filters chat and generateContent models for each provider`() {
+        val client = CopilotApiClient()
+
+        val geminiJson = """
+            {
+              "models": [
+                {
+                  "name": "models/gemini-2.5-flash",
+                  "displayName": "Gemini 2.5 Flash",
+                  "supportedGenerationMethods": ["generateContent", "countTokens"]
+                },
+                {
+                  "name": "models/text-embedding-004",
+                  "displayName": "Text Embedding 004",
+                  "supportedGenerationMethods": ["embedContent"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val geminiModels = client.parseModelsResponse(CopilotProvider.GEMINI, geminiJson)
+        assertEquals(1, geminiModels.size)
+        assertEquals("gemini-2.5-flash", geminiModels.first().id)
+        assertEquals("Gemini 2.5 Flash", geminiModels.first().displayName)
+        assertTrue(geminiModels.first().isLiveFetched)
+
+        val openAiJson = """
+            {
+              "data": [
+                {"id": "gpt-4o-mini"},
+                {"id": "text-embedding-3-large"},
+                {"id": "gpt-4o"},
+                {"id": "whisper-1"}
+              ]
+            }
+        """.trimIndent()
+        val openAiModels = client.parseModelsResponse(CopilotProvider.OPENAI, openAiJson)
+        assertEquals(listOf("gpt-4o-mini", "gpt-4o"), openAiModels.map { it.id })
+
+        val geminiReq = client.buildListModelsRequest(CopilotProvider.GEMINI, "AIza123")
+        assertEquals("AIza123", geminiReq.header("x-goog-api-key"))
+        assertTrue(geminiReq.url.toString().contains("/v1beta/models"))
+
+        val openAiReq = client.buildListModelsRequest(CopilotProvider.OPENAI, "sk-123")
+        assertEquals("Bearer sk-123", openAiReq.header("Authorization"))
+        assertTrue(openAiReq.url.toString().endsWith("/v1/models"))
+    }
+
+    @Test
+    fun `validateEndpointUrl enforces HTTPS for remote endpoints`() {
         assertTrue(
             CopilotPromptBuilder.validateEndpointUrl("https://api.openai.com/v1/", allowLocalHttp = false)
                 is EndpointValidation.Valid
         )
         assertTrue(
-            CopilotPromptBuilder.validateEndpointUrl("http://api.openai.com/v1", allowLocalHttp = true)
+            CopilotPromptBuilder.validateEndpointUrl("http://api.openai.com/v1", allowLocalHttp = false)
                 is EndpointValidation.Invalid
-        )
-        assertTrue(
-            CopilotPromptBuilder.validateEndpointUrl("http://10.0.2.2:11434/v1", allowLocalHttp = false)
-                is EndpointValidation.Invalid
-        )
-        assertTrue(
-            CopilotPromptBuilder.validateEndpointUrl("http://10.0.2.2:11434/v1", allowLocalHttp = true)
-                is EndpointValidation.Valid
-        )
-        assertTrue(
-            CopilotPromptBuilder.validateEndpointUrl("http://192.168.1.42:8080/v1", allowLocalHttp = true)
-                is EndpointValidation.Valid
         )
     }
 
@@ -143,36 +187,31 @@ class CopilotPluginTest {
         assertTrue(updated.contains("[[Systems Thinking]]"))
         assertTrue(updated.contains("Related: [[Feedback Loops]]"))
         assertTrue(updated.contains("#architecture"))
-        // Should not duplicate #existing
         assertEquals(1, Regex("""#existing\b""").findAll(updated).count())
     }
 
     @Test
-    fun `CopilotKeyStore saves reads and clears BYOK API key cleanly`() = runBlocking {
+    fun `CopilotKeyStore saves reads and clears BYOK API key cleanly without Base URL`() = runBlocking {
         val store = CopilotKeyStore(context)
         assertFalse(store.configFlow.value.hasStoredKey)
 
         val saved = store.saveConfiguration(
             provider = CopilotProvider.OPENAI,
-            baseUrl = "https://api.openai.com/v1/",
             modelName = "gpt-4o",
-            apiKeyInput = "sk-test-secret-1234",
-            allowInsecureLocalHttp = false
+            apiKeyInput = "sk-test-secret-1234"
         )
         assertTrue(saved.hasStoredKey)
         assertEquals(CopilotProvider.OPENAI, saved.provider)
         assertEquals("https://api.openai.com/v1", saved.baseUrl)
         assertEquals("sk-test-secret-1234", store.readApiKey())
 
-        // Saving metadata with null apiKeyInput preserves stored key
         store.saveConfiguration(
             provider = CopilotProvider.OPENAI,
-            baseUrl = "https://api.openai.com/v1",
             modelName = "gpt-4o-mini",
-            apiKeyInput = null,
-            allowInsecureLocalHttp = false
+            apiKeyInput = null
         )
         assertEquals("sk-test-secret-1234", store.readApiKey())
+        assertEquals("gpt-4o-mini", store.configFlow.value.modelName)
 
         val cleared = store.clearApiKey()
         assertFalse(cleared.hasStoredKey)

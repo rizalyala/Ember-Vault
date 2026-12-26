@@ -11,10 +11,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -37,11 +46,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -52,9 +56,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.BacklinksBottomSheet
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.CopilotBottomSheet
-import com.example.ui.components.FloatingBottomPillBar
+import com.example.ui.components.NestedFloatingActionButton
 import com.example.ui.components.QuickCaptureSheet
 import com.example.ui.components.QuickSwitcherDialog
+import com.example.ui.components.RightContextSidebarContent
 import com.example.ui.components.SidebarDrawerContent
 import com.example.ui.components.TextPromptDialog
 import com.example.ui.screens.CopilotHubScreen
@@ -62,16 +67,14 @@ import com.example.ui.screens.CssSnippetsScreen
 import com.example.ui.screens.GraphViewScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesOverviewScreen
-import com.example.ui.screens.SyncSettingsScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TagsBrowserScreen
 import com.example.ui.screens.TrashBinScreen
 import com.example.ui.screens.VaultHealthScreen
-import com.example.ui.state.EditorMode
 import com.example.ui.state.WorkspaceDestination
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.EmberVaultTheme
 import com.example.ui.theme.EspressoCanvas
-import com.example.ui.theme.EspressoElevated
 import com.example.ui.theme.OnAmber
 import com.example.ui.theme.ParchmentPrimary
 import com.example.ui.viewmodel.VaultViewModel
@@ -84,14 +87,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         handleShareIntent(intent)
         setContent {
-            EmberVaultTheme {
-                EmberVaultApp(viewModel = viewModel)
-            }
+            EmberVaultApp(viewModel = viewModel)
         }
     }
 
@@ -133,6 +134,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showBacklinksSheet by remember { mutableStateOf(false) }
+    var isNestedFabExpanded by remember { mutableStateOf(false) }
 
     // Zero-permission SAF launchers
     val pickSyncFolderLauncher = rememberLauncherForActivityResult(
@@ -176,6 +178,10 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         }
     }
 
+    LaunchedEffect(state.destination, state.isRightSidebarOpen) {
+        isNestedFabExpanded = false
+    }
+
     LaunchedEffect(state.snackbarMessage, state.snackbarUndoTrashEntry) {
         val message = state.snackbarMessage
         if (message != null) {
@@ -192,21 +198,26 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(EspressoCanvas)
-    ) {
+    EmberVaultTheme(themeMode = state.appPreferences.themeMode) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(EspressoCanvas)
+        ) {
         val isExpandedWidth = maxWidth >= 840.dp
 
-        // Handle system Back cleanly across drawer & sub-screens
+        // Handle system Back cleanly across nested FAB, sidebars, and sub-screens
         BackHandler(
-            enabled = (!isExpandedWidth && drawerState.isOpen) || state.destination != WorkspaceDestination.NOTES
+            enabled = isNestedFabExpanded ||
+                state.isRightSidebarOpen ||
+                (!isExpandedWidth && drawerState.isOpen) ||
+                state.destination != WorkspaceDestination.NOTES
         ) {
-            if (!isExpandedWidth && drawerState.isOpen) {
-                scope.launch { drawerState.close() }
-            } else {
-                viewModel.navigateBack()
+            when {
+                isNestedFabExpanded -> isNestedFabExpanded = false
+                state.isRightSidebarOpen -> viewModel.setRightSidebarOpen(false)
+                !isExpandedWidth && drawerState.isOpen -> scope.launch { drawerState.close() }
+                else -> viewModel.navigateBack()
             }
         }
 
@@ -218,14 +229,10 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
                 },
                 onSelectNote = { note ->
-                    viewModel.openNote(note, EditorMode.PREVIEW)
+                    viewModel.openNote(note)
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
                 },
                 onSearchChange = { viewModel.updateSearchQuery(it) },
-                onSelectTag = { tag ->
-                    viewModel.setTagFilter(tag, navigateToNotes = true)
-                    if (!isExpandedWidth) scope.launch { drawerState.close() }
-                },
                 onRequestNewFolder = {
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
                     showNewFolderDialog = true
@@ -237,8 +244,63 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             )
         }
 
+        val rightSidebarPanel: @Composable () -> Unit = {
+            RightContextSidebarContent(
+                state = state,
+                allLinks = allLinks,
+                activeSnippetsCount = enabledSnippets.size,
+                outgoingLinks = activeOutgoing,
+                backlinks = activeBacklinks,
+                unlinkedMentions = state.unlinkedMentions,
+                onClose = { viewModel.setRightSidebarOpen(false) },
+                onJumpToHeading = { heading ->
+                    viewModel.jumpToNoteHeading(heading.charOffset)
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                },
+                onOpenNote = { note ->
+                    viewModel.openNote(note)
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                },
+                onOpenNoteId = { noteId ->
+                    viewModel.openNoteById(noteId)
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                },
+                onOpenOrCreateTitle = { title ->
+                    viewModel.openOrPromptWikiLink(title)
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                },
+                onConvertUnlinked = { sourceId -> viewModel.convertUnlinkedMention(sourceId) },
+                onSelectTag = { tag ->
+                    viewModel.setTagFilter(tag, navigateToNotes = true)
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                },
+                onOpenAssistantForNote = {
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                    viewModel.openEditorCopilotSheet()
+                },
+                onRunAssistantAction = { action ->
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                    viewModel.openEditorCopilotSheet()
+                    viewModel.runCopilotNoteAction(action)
+                },
+                onSuggestLinksAndTags = {
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                    viewModel.openEditorCopilotSheet()
+                    viewModel.requestCopilotLinkAndTagSuggestions()
+                },
+                onOpenAssistantHub = {
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                    viewModel.navigateTo(WorkspaceDestination.COPILOT)
+                },
+                onOpenSettings = {
+                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
+                    viewModel.navigateTo(WorkspaceDestination.SETTINGS)
+                }
+            )
+        }
+
         val workspaceContent: @Composable () -> Unit = {
-            val showPillBar = state.destination != WorkspaceDestination.EDITOR &&
+            val showNestedFab = state.destination != WorkspaceDestination.EDITOR &&
                 state.destination != WorkspaceDestination.COPILOT
 
             Scaffold(
@@ -247,7 +309,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                 snackbarHost = {
                     SnackbarHost(
                         hostState = snackbarHostState,
-                        modifier = Modifier.padding(bottom = if (showPillBar) 88.dp else 12.dp)
+                        modifier = Modifier.padding(bottom = if (showNestedFab) 84.dp else 12.dp)
                     ) { data ->
                         Snackbar(
                             snackbarData = data,
@@ -258,203 +320,274 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                     }
                 }
             ) { innerPadding ->
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .windowInsetsPadding(WindowInsets.statusBars)
                 ) {
-                    val showMenu = !isExpandedWidth
-                    val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                    ) {
+                        val showMenu = !isExpandedWidth
+                        val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
+                        val toggleRightSidebar: () -> Unit = { viewModel.toggleRightSidebar() }
 
-                    when (state.destination) {
-                        WorkspaceDestination.NOTES -> {
-                            NotesOverviewScreen(
-                                state = state,
-                                allLinks = allLinks,
-                                activeSnippetsCount = enabledSnippets.size,
-                                showMenuButton = showMenu,
-                                onOpenDrawer = openDrawer,
-                                onSelectNote = { viewModel.openNote(it, EditorMode.PREVIEW) },
-                                onTogglePin = { viewModel.togglePinNote(it) },
-                                onNavigate = { viewModel.navigateTo(it) },
-                                onOpenDailyNote = { viewModel.openDailyNote() },
-                                onClearTagFilter = {
-                                    viewModel.setTagFilter(null)
-                                    viewModel.updateSearchQuery("")
-                                },
-                                onSelectTagFilter = { viewModel.setTagFilter(it) },
-                                onSelectFolderFilter = { viewModel.setFolderFilter(it) },
-                                onOpenQuickSwitcher = { viewModel.openQuickSwitcher() },
-                                onCreateFirstNote = { showNewNoteDialog = true },
-                                onImportMarkdown = {
-                                    importMarkdownLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
-                                }
+                        when (state.destination) {
+                            WorkspaceDestination.NOTES -> {
+                                NotesOverviewScreen(
+                                    state = state,
+                                    allLinks = allLinks,
+                                    showMenuButton = showMenu,
+                                    isRightSidebarOpen = state.isRightSidebarOpen,
+                                    onOpenDrawer = openDrawer,
+                                    onToggleRightSidebar = toggleRightSidebar,
+                                    onSelectNote = { viewModel.openNote(it) },
+                                    onTogglePin = { viewModel.togglePinNote(it) },
+                                    onSearchChange = { viewModel.updateSearchQuery(it) },
+                                    onNavigate = { viewModel.navigateTo(it) },
+                                    onOpenDailyNote = { viewModel.openDailyNote() },
+                                    onClearTagFilter = {
+                                        viewModel.setTagFilter(null)
+                                        viewModel.updateSearchQuery("")
+                                    },
+                                    onSelectTagFilter = { viewModel.setTagFilter(it) },
+                                    onSelectFolderFilter = { viewModel.setFolderFilter(it) },
+                                    onCreateFirstNote = { showNewNoteDialog = true },
+                                    onImportMarkdown = {
+                                        importMarkdownLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                                    }
+                                )
+                            }
+
+                            WorkspaceDestination.EDITOR -> {
+                                NoteEditorScreen(
+                                    state = state,
+                                    outgoingLinks = activeOutgoing,
+                                    backlinks = activeBacklinks,
+                                    enabledSnippets = enabledSnippets,
+                                    isWideScreen = isExpandedWidth,
+                                    isRightSidebarOpen = state.isRightSidebarOpen,
+                                    onBack = { viewModel.navigateBack() },
+                                    onToggleRightSidebar = toggleRightSidebar,
+                                    onConsumeJumpOffset = { viewModel.consumeEditorJumpOffset() },
+                                    onModeChange = { viewModel.setEditorMode(it) },
+                                    onContentChange = { viewModel.onEditorContentChanged(it) },
+                                    onWikiLinkClick = { viewModel.openOrPromptWikiLink(it) },
+                                    onTagClick = { tag -> viewModel.setTagFilter(tag, navigateToNotes = true) },
+                                    onCheckboxToggle = { idx -> viewModel.toggleTaskCheckbox(idx) },
+                                    onOpenBacklinks = {
+                                        viewModel.loadUnlinkedMentions()
+                                        showBacklinksSheet = true
+                                    },
+                                    onRequestRename = { showRenameDialog = true },
+                                    onTogglePin = { viewModel.togglePinActiveNote() },
+                                    onOpenLocalGraph = {
+                                        viewModel.updateGraphFilter { it.copy(localOnly = true) }
+                                        viewModel.navigateTo(WorkspaceDestination.GRAPH)
+                                    },
+                                    onExportMarkdown = {
+                                        val name = "${state.activeNote?.title ?: "note"}.md"
+                                        exportMarkdownLauncher.launch(name)
+                                    },
+                                    onRequestDelete = { showDeleteDialog = true },
+                                    onOpenQuickSwitcher = { viewModel.openQuickSwitcher() },
+                                    onOpenCopilot = { viewModel.openEditorCopilotSheet() },
+                                    onReadSnapshot = { entry -> viewModel.readSnapshotContent(entry.noteId, entry) },
+                                    onSaveManualSnapshot = { viewModel.saveManualSnapshot() },
+                                    onRestoreSnapshot = { entry -> viewModel.restoreSnapshot(entry) }
+                                )
+                            }
+
+                            WorkspaceDestination.GRAPH -> {
+                                GraphViewScreen(
+                                    state = state,
+                                    allLinks = allLinks,
+                                    showMenuButton = showMenu,
+                                    isRightSidebarOpen = state.isRightSidebarOpen,
+                                    onOpenDrawer = openDrawer,
+                                    onToggleRightSidebar = toggleRightSidebar,
+                                    onOpenNote = { viewModel.openNote(it) },
+                                    onCreateUnresolvedNote = { title -> viewModel.createNote(title) },
+                                    onUpdateFilter = { viewModel.updateGraphFilter(it) },
+                                    onOpenQuickSwitcher = { viewModel.openQuickSwitcher() }
+                                )
+                            }
+
+                            WorkspaceDestination.TAGS -> {
+                                TagsBrowserScreen(
+                                    state = state,
+                                    showMenuButton = showMenu,
+                                    isRightSidebarOpen = state.isRightSidebarOpen,
+                                    onOpenDrawer = openDrawer,
+                                    onToggleRightSidebar = toggleRightSidebar,
+                                    onSelectTag = { tag -> viewModel.setTagFilter(tag, navigateToNotes = true) },
+                                    onOpenQuickSwitcher = { viewModel.openQuickSwitcher() }
+                                )
+                            }
+
+                            WorkspaceDestination.SNIPPETS -> {
+                                CssSnippetsScreen(
+                                    snippets = allSnippets,
+                                    showMenuButton = showMenu,
+                                    onOpenDrawer = openDrawer,
+                                    onToggleSnippet = { snippet, enabled -> viewModel.toggleSnippet(snippet, enabled) },
+                                    onCreateSnippet = { name, desc, css -> viewModel.createSnippet(name, desc, css) },
+                                    onSaveSnippet = { viewModel.saveSnippet(it) },
+                                    onDuplicateSnippet = { viewModel.duplicateSnippet(it) },
+                                    onDeleteSnippet = { viewModel.deleteSnippet(it) },
+                                    onMoveSnippet = { snippet, up -> viewModel.moveSnippet(snippet, up) }
+                                )
+                            }
+
+                            WorkspaceDestination.HEALTH -> {
+                                VaultHealthScreen(
+                                    state = state,
+                                    showMenuButton = showMenu,
+                                    onOpenDrawer = openDrawer,
+                                    onRefresh = { viewModel.refreshVaultHealth() },
+                                    onOpenNote = { viewModel.openNote(it) },
+                                    onMoveNoteToTrash = { viewModel.deleteNote(it) },
+                                    onCleanDuplicateGroup = { keepId, notes -> viewModel.cleanDuplicateGroup(keepId, notes) },
+                                    onCleanAllDuplicates = { viewModel.cleanAllDuplicates() },
+                                    onCleanAllConflicts = { viewModel.cleanAllConflictCopies() },
+                                    onCleanAllEmptyStubs = { viewModel.cleanAllEmptyStubs() },
+                                    onCreateFromBrokenLink = { title -> viewModel.createNoteFromBrokenLink(title) },
+                                    onOpenTrash = { viewModel.navigateTo(WorkspaceDestination.TRASH) }
+                                )
+                            }
+
+                            WorkspaceDestination.TRASH -> {
+                                TrashBinScreen(
+                                    state = state,
+                                    showMenuButton = showMenu,
+                                    onOpenDrawer = openDrawer,
+                                    onRestore = { viewModel.restoreTrashEntry(it) },
+                                    onDeleteForever = { viewModel.deleteTrashForever(it) },
+                                    onEmptyTrash = { viewModel.emptyTrash() }
+                                )
+                            }
+
+                            WorkspaceDestination.COPILOT -> {
+                                CopilotHubScreen(
+                                    state = state,
+                                    showMenuButton = showMenu,
+                                    isRightSidebarOpen = state.isRightSidebarOpen,
+                                    onOpenDrawer = openDrawer,
+                                    onToggleRightSidebar = toggleRightSidebar,
+                                    onNewSession = { viewModel.startNewCopilotSession() },
+                                    onSelectSession = { viewModel.selectCopilotSession(it) },
+                                    onDeleteSession = { viewModel.deleteCopilotSession(it) },
+                                    onToggleAttachedNote = { viewModel.toggleCopilotHubAttachedNote(it) },
+                                    onSetAttachedNotes = { viewModel.setCopilotHubAttachedNotes(it) },
+                                    onSendPrompt = { viewModel.sendCopilotChatPrompt(it, fromEditorSheet = false) },
+                                    onStopGeneration = { viewModel.stopCopilotGeneration() },
+                                    onCitationClick = { title -> viewModel.openOrPromptWikiLink(title) },
+                                    onSaveReplyAsNote = { markdown -> viewModel.saveCopilotReplyAsNote(markdown) },
+                                    onSaveConfiguration = { provider, modelName, apiKeyInput ->
+                                        viewModel.saveCopilotConfiguration(provider, modelName, apiKeyInput)
+                                    },
+                                    onVerifyAndLoadModels = { provider, apiKeyInput, preferredModel ->
+                                        viewModel.verifyAndLoadAssistantModels(provider, apiKeyInput, preferredModel)
+                                    },
+                                    onClearKey = { viewModel.clearCopilotApiKey() },
+                                    onClearError = { viewModel.clearCopilotError() },
+                                    onCopiedToast = { viewModel.postMessage("Copied Assistant response") }
+                                )
+                            }
+
+                            WorkspaceDestination.SETTINGS,
+                            WorkspaceDestination.SYNC -> {
+                                SettingsScreen(
+                                    state = state,
+                                    activeSnippetsCount = enabledSnippets.size,
+                                    showMenuButton = showMenu,
+                                    isRightSidebarOpen = state.isRightSidebarOpen,
+                                    onOpenDrawer = openDrawer,
+                                    onToggleRightSidebar = toggleRightSidebar,
+                                    onSetDefaultEditorMode = { viewModel.setDefaultEditorMode(it) },
+                                    onSetEditorTextScale = { viewModel.setEditorTextScale(it) },
+                                    onSetCompactNoteRows = { viewModel.setCompactNoteRows(it) },
+                                    onSetSmartListContinuation = { viewModel.setSmartListContinuation(it) },
+                                    onSetThemeMode = { viewModel.setThemeMode(it) },
+                                    onSaveAssistantConfiguration = { provider, modelName, apiKeyInput ->
+                                        viewModel.saveCopilotConfiguration(provider, modelName, apiKeyInput)
+                                    },
+                                    onVerifyAndLoadAssistantModels = { provider, apiKeyInput, preferredModel ->
+                                        viewModel.verifyAndLoadAssistantModels(provider, apiKeyInput, preferredModel)
+                                    },
+                                    onClearAssistantKey = { viewModel.clearCopilotApiKey() },
+                                    onOpenAssistantHub = { viewModel.navigateTo(WorkspaceDestination.COPILOT) },
+                                    onPickSyncFolder = { pickSyncFolderLauncher.launch(null) },
+                                    onUnlinkVault = { clearNotes -> viewModel.unlinkVault(clearNotes) },
+                                    onSelectSyncMode = { viewModel.setSyncMode(it) },
+                                    onToggleAutoSync = { viewModel.setAutoSyncEnabled(it) },
+                                    onRunSyncNow = { viewModel.runFolderSync() },
+                                    onOpenSnippets = { viewModel.navigateTo(WorkspaceDestination.SNIPPETS) },
+                                    onOpenVaultHealth = { viewModel.navigateTo(WorkspaceDestination.HEALTH) },
+                                    onOpenTrash = { viewModel.navigateTo(WorkspaceDestination.TRASH) },
+                                    onImportMarkdown = {
+                                        importMarkdownLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                                    },
+                                    onRebuildIndex = { viewModel.rebuildVaultIndex() }
+                                )
+                            }
+                        }
+
+                        // Expandable Nested Floating Button for one-thumb control
+                        if (showNestedFab) {
+                            NestedFloatingActionButton(
+                                expanded = isNestedFabExpanded,
+                                onExpandedChange = { isNestedFabExpanded = it },
+                                onNewNote = { showNewNoteDialog = true },
+                                onDailyNote = { viewModel.openDailyNote() },
+                                onSearch = { viewModel.openQuickSwitcher() },
+                                onAssistant = { viewModel.navigateTo(WorkspaceDestination.COPILOT) }
                             )
                         }
 
-                        WorkspaceDestination.EDITOR -> {
-                            NoteEditorScreen(
-                                state = state,
-                                outgoingLinks = activeOutgoing,
-                                backlinks = activeBacklinks,
-                                enabledSnippets = enabledSnippets,
-                                isWideScreen = isExpandedWidth,
-                                onBack = { viewModel.navigateBack() },
-                                onModeChange = { viewModel.setEditorMode(it) },
-                                onContentChange = { viewModel.onEditorContentChanged(it) },
-                                onWikiLinkClick = { viewModel.openOrPromptWikiLink(it) },
-                                onTagClick = { tag -> viewModel.setTagFilter(tag, navigateToNotes = true) },
-                                onCheckboxToggle = { idx -> viewModel.toggleTaskCheckbox(idx) },
-                                onOpenBacklinks = {
-                                    viewModel.loadUnlinkedMentions()
-                                    showBacklinksSheet = true
-                                },
-                                onRequestRename = { showRenameDialog = true },
-                                onTogglePin = { viewModel.togglePinActiveNote() },
-                                onOpenLocalGraph = {
-                                    viewModel.updateGraphFilter { it.copy(localOnly = true) }
-                                    viewModel.navigateTo(WorkspaceDestination.GRAPH)
-                                },
-                                onExportMarkdown = {
-                                    val name = "${state.activeNote?.title ?: "note"}.md"
-                                    exportMarkdownLauncher.launch(name)
-                                },
-                                onRequestDelete = { showDeleteDialog = true },
-                                onOpenQuickSwitcher = { viewModel.openQuickSwitcher() },
-                                onOpenCopilot = { viewModel.openEditorCopilotSheet() },
-                                onReadSnapshot = { entry -> viewModel.readSnapshotContent(entry.noteId, entry) },
-                                onSaveManualSnapshot = { viewModel.saveManualSnapshot() },
-                                onRestoreSnapshot = { entry -> viewModel.restoreSnapshot(entry) }
-                            )
-                        }
+                        // Phone / medium slide-over Right Context Sidebar
+                        if (!isExpandedWidth) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = state.isRightSidebarOpen,
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                val scrimSource = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(EspressoCanvas.copy(alpha = 0.65f))
+                                        .clickable(
+                                            interactionSource = scrimSource,
+                                            indication = null,
+                                            onClick = { viewModel.setRightSidebarOpen(false) }
+                                        )
+                                )
+                            }
 
-                        WorkspaceDestination.GRAPH -> {
-                            GraphViewScreen(
-                                state = state,
-                                allLinks = allLinks,
-                                showMenuButton = showMenu,
-                                onOpenDrawer = openDrawer,
-                                onOpenNote = { viewModel.openNote(it, EditorMode.PREVIEW) },
-                                onCreateUnresolvedNote = { title -> viewModel.createNote(title) },
-                                onUpdateFilter = { viewModel.updateGraphFilter(it) },
-                                onOpenQuickSwitcher = { viewModel.openQuickSwitcher() }
-                            )
-                        }
-
-                        WorkspaceDestination.TAGS -> {
-                            TagsBrowserScreen(
-                                state = state,
-                                showMenuButton = showMenu,
-                                onOpenDrawer = openDrawer,
-                                onSelectTag = { tag -> viewModel.setTagFilter(tag, navigateToNotes = true) },
-                                onOpenQuickSwitcher = { viewModel.openQuickSwitcher() }
-                            )
-                        }
-
-                        WorkspaceDestination.SNIPPETS -> {
-                            CssSnippetsScreen(
-                                snippets = allSnippets,
-                                showMenuButton = showMenu,
-                                onOpenDrawer = openDrawer,
-                                onToggleSnippet = { snippet, enabled -> viewModel.toggleSnippet(snippet, enabled) },
-                                onCreateSnippet = { name, desc, css -> viewModel.createSnippet(name, desc, css) },
-                                onSaveSnippet = { viewModel.saveSnippet(it) },
-                                onDuplicateSnippet = { viewModel.duplicateSnippet(it) },
-                                onDeleteSnippet = { viewModel.deleteSnippet(it) },
-                                onMoveSnippet = { snippet, up -> viewModel.moveSnippet(snippet, up) }
-                            )
-                        }
-
-                        WorkspaceDestination.HEALTH -> {
-                            VaultHealthScreen(
-                                state = state,
-                                showMenuButton = showMenu,
-                                onOpenDrawer = openDrawer,
-                                onRefresh = { viewModel.refreshVaultHealth() },
-                                onOpenNote = { viewModel.openNote(it, EditorMode.PREVIEW) },
-                                onMoveNoteToTrash = { viewModel.deleteNote(it) },
-                                onCleanDuplicateGroup = { keepId, notes -> viewModel.cleanDuplicateGroup(keepId, notes) },
-                                onCleanAllDuplicates = { viewModel.cleanAllDuplicates() },
-                                onCleanAllConflicts = { viewModel.cleanAllConflictCopies() },
-                                onCleanAllEmptyStubs = { viewModel.cleanAllEmptyStubs() },
-                                onCreateFromBrokenLink = { title -> viewModel.createNoteFromBrokenLink(title) },
-                                onOpenTrash = { viewModel.navigateTo(WorkspaceDestination.TRASH) }
-                            )
-                        }
-
-                        WorkspaceDestination.TRASH -> {
-                            TrashBinScreen(
-                                state = state,
-                                showMenuButton = showMenu,
-                                onOpenDrawer = openDrawer,
-                                onRestore = { viewModel.restoreTrashEntry(it) },
-                                onDeleteForever = { viewModel.deleteTrashForever(it) },
-                                onEmptyTrash = { viewModel.emptyTrash() }
-                            )
-                        }
-
-                        WorkspaceDestination.COPILOT -> {
-                            CopilotHubScreen(
-                                state = state,
-                                showMenuButton = showMenu,
-                                onOpenDrawer = openDrawer,
-                                onNewSession = { viewModel.startNewCopilotSession() },
-                                onSelectSession = { viewModel.selectCopilotSession(it) },
-                                onDeleteSession = { viewModel.deleteCopilotSession(it) },
-                                onToggleAttachedNote = { viewModel.toggleCopilotHubAttachedNote(it) },
-                                onSetAttachedNotes = { viewModel.setCopilotHubAttachedNotes(it) },
-                                onSendPrompt = { viewModel.sendCopilotChatPrompt(it, fromEditorSheet = false) },
-                                onStopGeneration = { viewModel.stopCopilotGeneration() },
-                                onCitationClick = { title -> viewModel.openOrPromptWikiLink(title) },
-                                onSaveReplyAsNote = { markdown -> viewModel.saveCopilotReplyAsNote(markdown) },
-                                onSaveConfiguration = { provider, baseUrl, modelName, apiKeyInput, allowLocal ->
-                                    viewModel.saveCopilotConfiguration(provider, baseUrl, modelName, apiKeyInput, allowLocal)
-                                },
-                                onTestConnection = { provider, baseUrl, modelName, apiKeyInput, allowLocal ->
-                                    viewModel.testCopilotConnection(provider, baseUrl, modelName, apiKeyInput, allowLocal)
-                                },
-                                onClearKey = { viewModel.clearCopilotApiKey() },
-                                onClearError = { viewModel.clearCopilotError() },
-                                onCopiedToast = { viewModel.postMessage("Copied Copilot response") }
-                            )
-                        }
-
-                        WorkspaceDestination.SYNC -> {
-                            SyncSettingsScreen(
-                                state = state,
-                                allLinks = allLinks,
-                                activeSnippetsCount = enabledSnippets.size,
-                                showMenuButton = showMenu,
-                                onOpenDrawer = openDrawer,
-                                onPickSyncFolder = { pickSyncFolderLauncher.launch(null) },
-                                onUnlinkVault = { clearNotes -> viewModel.unlinkVault(clearNotes) },
-                                onSelectSyncMode = { viewModel.setSyncMode(it) },
-                                onToggleAutoSync = { viewModel.setAutoSyncEnabled(it) },
-                                onRunSyncNow = { viewModel.runFolderSync() },
-                                onImportMarkdown = {
-                                    importMarkdownLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
-                                },
-                                onRebuildIndex = { viewModel.rebuildVaultIndex() },
-                                onOpenVaultHealth = { viewModel.navigateTo(WorkspaceDestination.HEALTH) },
-                                onOpenTrash = { viewModel.navigateTo(WorkspaceDestination.TRASH) }
-                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = state.isRightSidebarOpen,
+                                enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                                exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            ) {
+                                rightSidebarPanel()
+                            }
                         }
                     }
 
-                    // Floating bottom pill navigation bar on top-level views
-                    AnimatedVisibility(
-                        visible = showPillBar,
-                        enter = slideInVertically { it } + fadeIn(),
-                        exit = slideOutVertically { it } + fadeOut(),
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    ) {
-                        FloatingBottomPillBar(
-                            currentDestination = state.destination,
-                            onNavigate = { viewModel.navigateTo(it) },
-                            onOpenQuickSwitcher = { viewModel.openQuickSwitcher() },
-                            onNewNote = { showNewNoteDialog = true }
-                        )
+                    // Tablet / wide-screen docked Right Context Sidebar
+                    if (isExpandedWidth) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = state.isRightSidebarOpen,
+                            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                        ) {
+                            rightSidebarPanel()
+                        }
                     }
                 }
             }
@@ -468,7 +601,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         } else {
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                gesturesEnabled = state.destination != WorkspaceDestination.GRAPH,
+                gesturesEnabled = state.destination != WorkspaceDestination.GRAPH && !state.isRightSidebarOpen,
                 drawerContent = drawerContent,
                 content = workspaceContent
             )
@@ -482,7 +615,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             outgoingLinks = activeOutgoing,
             backlinks = activeBacklinks,
             unlinkedMentions = state.unlinkedMentions,
-            onOpenNoteId = { viewModel.openNoteById(it, EditorMode.PREVIEW) },
+            onOpenNoteId = { viewModel.openNoteById(it) },
             onOpenOrCreateTitle = { viewModel.openOrPromptWikiLink(it) },
             onConvertUnlinked = { srcId -> viewModel.convertUnlinkedMention(srcId) },
             onDismiss = { showBacklinksSheet = false }
@@ -578,12 +711,12 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             recentNotes = state.notes,
             searchResults = state.quickSwitcherResults,
             onQueryChange = { viewModel.onQuickSwitcherQueryChange(it) },
-            onSelectNote = { note -> viewModel.openNote(note, EditorMode.PREVIEW) },
+            onSelectNote = { note -> viewModel.openNote(note) },
             onCreateNoteWithTitle = { title -> viewModel.createNote(title) },
             onOpenGraph = { viewModel.navigateTo(WorkspaceDestination.GRAPH) },
             onOpenDailyNote = { viewModel.openDailyNote() },
             onOpenSnippets = { viewModel.navigateTo(WorkspaceDestination.SNIPPETS) },
-            onOpenSync = { viewModel.navigateTo(WorkspaceDestination.SYNC) },
+            onOpenSync = { viewModel.navigateTo(WorkspaceDestination.SETTINGS) },
             onDismiss = { viewModel.closeQuickSwitcher() }
         )
     }
@@ -607,7 +740,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         )
     }
 
-    // Editor Note Copilot Bottom Sheet
+    // Editor Note Assistant Bottom Sheet
     if (state.copilot.showEditorSheet && state.activeNote != null) {
         CopilotBottomSheet(
             state = state,
@@ -632,16 +765,17 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             onClearConversation = { viewModel.clearCopilotSheetConversation() },
             onCitationClick = { title -> viewModel.openOrPromptWikiLink(title) },
             onSaveReplyAsNote = { markdown -> viewModel.saveCopilotReplyAsNote(markdown) },
-            onSaveConfiguration = { provider, baseUrl, modelName, apiKeyInput, allowLocal ->
-                viewModel.saveCopilotConfiguration(provider, baseUrl, modelName, apiKeyInput, allowLocal)
+            onSaveConfiguration = { provider, modelName, apiKeyInput ->
+                viewModel.saveCopilotConfiguration(provider, modelName, apiKeyInput)
             },
-            onTestConnection = { provider, baseUrl, modelName, apiKeyInput, allowLocal ->
-                viewModel.testCopilotConnection(provider, baseUrl, modelName, apiKeyInput, allowLocal)
+            onVerifyAndLoadModels = { provider, apiKeyInput, preferredModel ->
+                viewModel.verifyAndLoadAssistantModels(provider, apiKeyInput, preferredModel)
             },
             onClearKey = { viewModel.clearCopilotApiKey() },
             onClearError = { viewModel.clearCopilotError() },
-            onCopiedToast = { viewModel.postMessage("Copied Copilot response") },
+            onCopiedToast = { viewModel.postMessage("Copied Assistant response") },
             onDismiss = { viewModel.dismissEditorCopilotSheet() }
         )
+    }
     }
 }

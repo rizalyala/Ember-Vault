@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
+import android.content.ClipboardManager
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -33,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
@@ -49,6 +57,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Subject
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PushPin
@@ -67,6 +77,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +89,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -90,17 +102,24 @@ import com.example.R
 import com.example.data.local.BacklinkRow
 import com.example.data.local.CssSnippetEntity
 import com.example.data.local.NoteLinkEntity
+import com.example.data.parser.FrontmatterCodec
+import com.example.data.parser.HtmlToMarkdownConverter
 import com.example.data.parser.MarkdownParser
+import kotlinx.coroutines.delay
+import com.example.data.parser.NoteProperty
+import com.example.data.parser.PropertyType
 import com.example.data.storage.SnapshotEntry
 import com.example.ui.components.MarkdownPreviewWebView
 import com.example.ui.components.MarkdownSyntaxTransformation
 import com.example.ui.components.OutlineBottomSheet
+import com.example.ui.components.PropertiesPanel
 import com.example.ui.components.VersionHistoryBottomSheet
 import com.example.ui.state.EditorMode
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.CopperSecondary
+import com.example.ui.theme.EmberTheme
 import com.example.ui.theme.EspressoCanvas
 import com.example.ui.theme.EspressoCard
 import com.example.ui.theme.EspressoHairline
@@ -121,7 +140,10 @@ fun NoteEditorScreen(
     backlinks: List<BacklinkRow>,
     enabledSnippets: List<CssSnippetEntity>,
     isWideScreen: Boolean,
+    isRightSidebarOpen: Boolean = false,
     onBack: () -> Unit,
+    onToggleRightSidebar: () -> Unit = {},
+    onConsumeJumpOffset: () -> Unit = {},
     onModeChange: (EditorMode) -> Unit,
     onContentChange: (String) -> Unit,
     onWikiLinkClick: (String) -> Unit,
@@ -141,24 +163,77 @@ fun NoteEditorScreen(
     modifier: Modifier = Modifier
 ) {
     val activeNote = state.activeNote ?: return
+    val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
     var showOutlineSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var pasteStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pasteStatusMessage) {
+        if (pasteStatusMessage != null) {
+            delay(2200L)
+            pasteStatusMessage = null
+        }
+    }
+
+    // Parse YAML frontmatter separately so body stays clean while .md files remain standard YAML
+    val initialParsed = remember(activeNote.id) {
+        FrontmatterCodec.parseDocument(state.activeNoteContent)
+    }
+    var properties by remember(activeNote.id) { mutableStateOf(initialParsed.properties) }
+    var rawExtras by remember(activeNote.id) { mutableStateOf(initialParsed.rawExtras) }
+    var bodyStartOffset by remember(activeNote.id) { mutableIntStateOf(initialParsed.bodyStartOffset) }
+    var lastEmittedContent by remember(activeNote.id) { mutableStateOf(state.activeNoteContent) }
+    var propertiesExpanded by remember(activeNote.id) { mutableStateOf(true) }
+    var showAddPropertyCreator by remember(activeNote.id) { mutableStateOf(false) }
 
     // Keep cursor selection synced nicely while avoiding clobbering mid-typing
     var textFieldValue by remember(activeNote.id) {
         mutableStateOf(
             TextFieldValue(
-                text = state.activeNoteContent,
-                selection = TextRange(state.activeNoteContent.length)
+                text = initialParsed.body,
+                selection = TextRange(initialParsed.body.length)
             )
         )
     }
 
-    // Undo / Redo snapshot stacks (scoped per note)
+    // Undo / Redo snapshot stacks (scoped per note body)
     val undoStack = remember(activeNote.id) { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember(activeNote.id) { mutableStateListOf<TextFieldValue>() }
     var lastHistoryPushMs by remember(activeNote.id) { mutableLongStateOf(0L) }
+
+    fun emitDocument(
+        nextProps: List<NoteProperty>,
+        nextExtras: List<String>,
+        nextBody: String
+    ) {
+        val serialized = FrontmatterCodec.serializeDocument(nextProps, nextExtras, nextBody)
+        lastEmittedContent = serialized
+        bodyStartOffset = serialized.length - nextBody.length
+        onContentChange(serialized)
+    }
+
+    fun addProperty(key: String, type: PropertyType) {
+        val cleanKey = FrontmatterCodec.sanitizeKey(key)
+        if (cleanKey.isEmpty()) return
+        if (properties.any { it.key.equals(cleanKey, ignoreCase = true) }) return
+        val nextProps = properties + NoteProperty(key = cleanKey, type = type)
+        properties = nextProps
+        propertiesExpanded = true
+        emitDocument(nextProps, rawExtras, textFieldValue.text)
+    }
+
+    fun updateProperty(updatedProp: NoteProperty) {
+        val nextProps = properties.map { if (it.id == updatedProp.id) updatedProp else it }
+        properties = nextProps
+        emitDocument(nextProps, rawExtras, textFieldValue.text)
+    }
+
+    fun deleteProperty(propertyId: String) {
+        val nextProps = properties.filterNot { it.id == propertyId }
+        properties = nextProps
+        emitDocument(nextProps, rawExtras, textFieldValue.text)
+    }
 
     fun pushUndoSnapshot(snapshot: TextFieldValue, force: Boolean = false) {
         val now = System.currentTimeMillis()
@@ -173,19 +248,64 @@ fun NoteEditorScreen(
 
     fun applyUserEdit(rawUpdated: TextFieldValue, forceHistory: Boolean = false) {
         val previous = textFieldValue
-        val updated = if (rawUpdated.text.length == previous.text.length + 1) {
-            applySmartListEnter(previous, rawUpdated)
-        } else rawUpdated
+        var autoConvertedPaste = false
+
+        val updated = when {
+            state.appPreferences.smartListContinuation &&
+                rawUpdated.text.length == previous.text.length + 1 -> {
+                applySmartListEnter(previous, rawUpdated)
+            }
+            rawUpdated.text != previous.text &&
+                rawUpdated.text.length - previous.text.length >= 2 -> {
+                val scanned = scanAndConvertNativePaste(previous, rawUpdated)
+                if (scanned != null) {
+                    autoConvertedPaste = true
+                    scanned
+                } else {
+                    rawUpdated
+                }
+            }
+            else -> rawUpdated
+        }
 
         if (updated.text != previous.text) {
             val newlineChanged = updated.text.count { it == '\n' } != previous.text.count { it == '\n' }
-            pushUndoSnapshot(previous, force = forceHistory || newlineChanged)
+            pushUndoSnapshot(previous, force = forceHistory || newlineChanged || autoConvertedPaste)
             redoStack.clear()
         }
         textFieldValue = updated
         if (updated.text != previous.text) {
-            onContentChange(updated.text)
+            emitDocument(properties, rawExtras, updated.text)
+            if (autoConvertedPaste) {
+                pasteStatusMessage = "Converted to Markdown"
+            }
         }
+    }
+
+    fun performSmartPaste() {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val clip = clipboard?.primaryClip
+        val item = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
+        val htmlText = item?.htmlText
+        val plainText = item?.text?.toString() ?: item?.coerceToText(context)?.toString()
+        val result = HtmlToMarkdownConverter.convertClipboard(htmlText, plainText)
+
+        if (result.markdown.isEmpty()) {
+            pasteStatusMessage = "Clipboard is empty"
+            return
+        }
+
+        val current = textFieldValue
+        val start = current.selection.min.coerceIn(0, current.text.length)
+        val end = current.selection.max.coerceIn(start, current.text.length)
+        val newText = current.text.replaceRange(start, end, result.markdown)
+        val newCursor = start + result.markdown.length
+
+        pushUndoSnapshot(current, force = true)
+        redoStack.clear()
+        textFieldValue = TextFieldValue(newText, TextRange(newCursor))
+        emitDocument(properties, rawExtras, newText)
+        pasteStatusMessage = if (result.wasConverted) "Pasted as Markdown" else "Pasted"
     }
 
     fun performUndo() {
@@ -193,7 +313,7 @@ fun NoteEditorScreen(
         val restored = undoStack.removeAt(undoStack.lastIndex)
         redoStack.add(textFieldValue)
         textFieldValue = restored
-        onContentChange(restored.text)
+        emitDocument(properties, rawExtras, restored.text)
     }
 
     fun performRedo() {
@@ -201,17 +321,36 @@ fun NoteEditorScreen(
         val restored = redoStack.removeAt(redoStack.lastIndex)
         undoStack.add(textFieldValue)
         textFieldValue = restored
-        onContentChange(restored.text)
+        emitDocument(properties, rawExtras, restored.text)
     }
 
     LaunchedEffect(state.activeNoteContent, activeNote.id) {
-        if (state.activeNoteContent != textFieldValue.text) {
-            val safeCursor = textFieldValue.selection.end.coerceIn(0, state.activeNoteContent.length)
+        if (state.activeNoteContent == lastEmittedContent) return@LaunchedEffect
+        val parsed = FrontmatterCodec.parseDocument(state.activeNoteContent)
+        properties = parsed.properties
+        rawExtras = parsed.rawExtras
+        bodyStartOffset = parsed.bodyStartOffset
+        lastEmittedContent = state.activeNoteContent
+        if (parsed.body != textFieldValue.text) {
+            val safeCursor = textFieldValue.selection.end.coerceIn(0, parsed.body.length)
             textFieldValue = textFieldValue.copy(
-                text = state.activeNoteContent,
+                text = parsed.body,
                 selection = TextRange(safeCursor)
             )
         }
+    }
+
+    LaunchedEffect(state.pendingEditorJumpOffset, activeNote.id) {
+        val jumpOffset = state.pendingEditorJumpOffset
+        if (jumpOffset != null) {
+            val safeCursor = (jumpOffset - bodyStartOffset).coerceIn(0, textFieldValue.text.length)
+            textFieldValue = textFieldValue.copy(selection = TextRange(safeCursor))
+            onConsumeJumpOffset()
+        }
+    }
+
+    val existingVaultTags = remember(state.tags) {
+        state.tags.map { it.tag }
     }
 
     val resolvedNormalizedTitles = remember(state.notes) {
@@ -231,7 +370,8 @@ fun NoteEditorScreen(
         }.take(6)
     }
 
-    val syntaxHighlight = remember { MarkdownSyntaxTransformation() }
+    val activePalette = EmberTheme.palette
+    val syntaxHighlight = remember(activePalette) { MarkdownSyntaxTransformation(activePalette) }
 
     fun applySnippet(prefix: String, suffix: String = "", placeholder: String = "") {
         val current = textFieldValue
@@ -249,7 +389,7 @@ fun NoteEditorScreen(
         pushUndoSnapshot(current, force = true)
         redoStack.clear()
         textFieldValue = TextFieldValue(newText, TextRange(cursorPos))
-        onContentChange(newText)
+        emitDocument(properties, rawExtras, newText)
     }
 
     fun insertAutocompleteNote(targetTitle: String) {
@@ -264,7 +404,7 @@ fun NoteEditorScreen(
             val newText = current.text.replaceRange(openIdx, cursor, replacement)
             val newCursor = openIdx + replacement.length
             textFieldValue = TextFieldValue(newText, TextRange(newCursor))
-            onContentChange(newText)
+            emitDocument(properties, rawExtras, newText)
         }
     }
 
@@ -294,9 +434,12 @@ fun NoteEditorScreen(
                     )
                     Text(
                         text = buildString {
-                            if (activeNote.folderPath.isNotEmpty()) append("${activeNote.folderPath} · ")
-                            append(if (state.isSaving) "Saving…" else "${activeNote.wordCount} words")
-                            if (enabledSnippets.isNotEmpty()) append(" · ${enabledSnippets.size} CSS")
+                            if (activeNote.folderPath.isNotEmpty()) append("${activeNote.folderPath.substringAfterLast('/')} · ")
+                            append(
+                                if (state.isSaving) "Saving…"
+                                else if (activeNote.wordCount == 1) "1 word"
+                                else "${activeNote.wordCount} words"
+                            )
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (state.isSaving) AmberPrimary else UmberMuted,
@@ -329,33 +472,13 @@ fun NoteEditorScreen(
                     )
                 }
                 IconButton(
-                    onClick = onOpenQuickSwitcher,
-                    modifier = Modifier.testTag("editor_quick_switcher_button")
+                    onClick = onToggleRightSidebar,
+                    modifier = Modifier.testTag("editor_toggle_context_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = "Quick switcher",
-                        tint = TaupeSecondary
-                    )
-                }
-                IconButton(
-                    onClick = { showOutlineSheet = true },
-                    modifier = Modifier.testTag("editor_outline_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Subject,
-                        contentDescription = "Heading outline",
-                        tint = TaupeSecondary
-                    )
-                }
-                IconButton(
-                    onClick = onTogglePin,
-                    modifier = Modifier.testTag("editor_pin_button")
-                ) {
-                    Icon(
-                        imageVector = if (activeNote.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                        contentDescription = stringResource(R.string.cd_pin_note),
-                        tint = if (activeNote.isPinned) AmberPrimary else TaupeSecondary
+                        imageVector = Icons.Filled.ViewSidebar,
+                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
+                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary
                     )
                 }
                 Box {
@@ -375,7 +498,19 @@ fun NoteEditorScreen(
                         containerColor = EspressoCard
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Note Copilot", color = ParchmentPrimary) },
+                            text = { Text("Smart paste", color = ParchmentPrimary) },
+                            leadingIcon = { Icon(Icons.Filled.ContentPaste, null, tint = AmberPrimary) },
+                            onClick = {
+                                menuExpanded = false
+                                if (state.editorMode == EditorMode.PREVIEW) {
+                                    onModeChange(EditorMode.WRITE)
+                                }
+                                performSmartPaste()
+                            },
+                            modifier = Modifier.testTag("editor_menu_smart_paste")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Assistant", color = ParchmentPrimary) },
                             leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, tint = AmberPrimary) },
                             onClick = {
                                 menuExpanded = false
@@ -384,15 +519,26 @@ fun NoteEditorScreen(
                             modifier = Modifier.testTag("editor_menu_copilot")
                         )
                         DropdownMenuItem(
-                            text = { Text("Rename Note", color = ParchmentPrimary) },
-                            leadingIcon = { Icon(Icons.Filled.Edit, null, tint = AmberPrimary) },
+                            text = { Text("Add property", color = ParchmentPrimary) },
+                            leadingIcon = { Icon(Icons.Filled.Tune, null, tint = AmberPrimary) },
                             onClick = {
                                 menuExpanded = false
-                                onRequestRename()
-                            }
+                                propertiesExpanded = true
+                                showAddPropertyCreator = true
+                            },
+                            modifier = Modifier.testTag("editor_menu_add_property")
                         )
                         DropdownMenuItem(
-                            text = { Text("Connections & Backlinks", color = ParchmentPrimary) },
+                            text = { Text("Outline", color = ParchmentPrimary) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, null, tint = AmberPrimary) },
+                            onClick = {
+                                menuExpanded = false
+                                showOutlineSheet = true
+                            },
+                            modifier = Modifier.testTag("editor_outline_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Links & backlinks", color = ParchmentPrimary) },
                             leadingIcon = { Icon(Icons.Filled.Link, null, tint = AmberPrimary) },
                             onClick = {
                                 menuExpanded = false
@@ -400,7 +546,39 @@ fun NoteEditorScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("View in Local Graph", color = ParchmentPrimary) },
+                            text = { Text(if (activeNote.isPinned) "Unpin note" else "Pin note", color = ParchmentPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    if (activeNote.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                    null,
+                                    tint = AmberPrimary
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onTogglePin()
+                            },
+                            modifier = Modifier.testTag("editor_pin_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Search", color = ParchmentPrimary) },
+                            leadingIcon = { Icon(Icons.Filled.Search, null, tint = TaupeSecondary) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenQuickSwitcher()
+                            },
+                            modifier = Modifier.testTag("editor_quick_switcher_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Rename", color = ParchmentPrimary) },
+                            leadingIcon = { Icon(Icons.Filled.Edit, null, tint = AmberPrimary) },
+                            onClick = {
+                                menuExpanded = false
+                                onRequestRename()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Local graph", color = ParchmentPrimary) },
                             leadingIcon = { Icon(Icons.Filled.Hub, null, tint = CopperSecondary) },
                             onClick = {
                                 menuExpanded = false
@@ -408,7 +586,7 @@ fun NoteEditorScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Version History", color = ParchmentPrimary) },
+                            text = { Text("Version history", color = ParchmentPrimary) },
                             leadingIcon = { Icon(Icons.Filled.History, null, tint = AmberPrimary) },
                             onClick = {
                                 menuExpanded = false
@@ -417,16 +595,16 @@ fun NoteEditorScreen(
                             modifier = Modifier.testTag("editor_menu_history")
                         )
                         DropdownMenuItem(
-                            text = { Text("Export .md File", color = ParchmentPrimary) },
+                            text = { Text("Export .md", color = ParchmentPrimary) },
                             leadingIcon = { Icon(Icons.Filled.FileDownload, null, tint = TaupeSecondary) },
                             onClick = {
                                 menuExpanded = false
                                 onExportMarkdown()
                             }
                         )
-                        HorizontalDivider(color = EspressoHairline)
+                        HorizontalDivider(color = EspressoHairline.copy(alpha = 0.45f))
                         DropdownMenuItem(
-                            text = { Text("Delete Note", color = TerracottaError) },
+                            text = { Text("Delete", color = TerracottaError) },
                             leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = TerracottaError) },
                             onClick = {
                                 menuExpanded = false
@@ -449,9 +627,8 @@ fun NoteEditorScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .background(EspressoSidebar)
-                    .border(1.dp, EspressoHairline, RoundedCornerShape(12.dp))
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -480,100 +657,206 @@ fun NoteEditorScreen(
                 }
             }
 
-            // Backlinks Pill Button
+            // Soft Properties toggle + Links Pill
+            val totalLinks = backlinks.size + outgoingLinks.size
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(EspressoCard)
-                    .border(1.dp, EspressoHairline, RoundedCornerShape(12.dp))
-                    .clickable(onClick = onOpenBacklinks)
-                    .padding(horizontal = 12.dp)
-                    .testTag("editor_backlinks_button")
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Link,
-                    contentDescription = stringResource(R.string.cd_backlinks),
-                    tint = AmberPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "${backlinks.size} in · ${outgoingLinks.size} out",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ParchmentPrimary
+                IconButton(
+                    onClick = {
+                        if (properties.isEmpty()) {
+                            propertiesExpanded = true
+                            showAddPropertyCreator = !showAddPropertyCreator
+                        } else {
+                            propertiesExpanded = !propertiesExpanded
+                        }
+                    },
+                    modifier = Modifier.testTag("editor_properties_toggle")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = if (properties.isEmpty()) "Add property" else "Toggle properties",
+                        tint = if (properties.isNotEmpty() || showAddPropertyCreator) AmberPrimary else TaupeSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(EspressoSidebar)
+                        .clickable(onClick = onOpenBacklinks)
+                        .padding(horizontal = 12.dp)
+                        .testTag("editor_backlinks_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Link,
+                        contentDescription = stringResource(R.string.cd_backlinks),
+                        tint = AmberPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (totalLinks == 1) "1 link" else "$totalLinks links",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ParchmentPrimary
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = EspressoHairline.copy(alpha = 0.45f))
+
+        // Editor Content Area
+        val editorFontSp = state.appPreferences.editorTextScale.editorSp
+        val previewFontSp = state.appPreferences.editorTextScale.previewSp
+        val showProperties = properties.isNotEmpty() || showAddPropertyCreator
+
+        @Composable
+        fun EditorPropertiesHeader(isPreviewMode: Boolean) {
+            if (!showProperties) return
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 300.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                PropertiesPanel(
+                    properties = properties,
+                    expanded = propertiesExpanded,
+                    showAddCreator = showAddPropertyCreator,
+                    isPreviewMode = isPreviewMode,
+                    suggestedKeys = FrontmatterCodec.builtInSuggestedKeys,
+                    existingVaultTags = existingVaultTags,
+                    onToggleExpanded = { propertiesExpanded = !propertiesExpanded },
+                    onShowAddCreatorChange = { showAddPropertyCreator = it },
+                    onAddProperty = ::addProperty,
+                    onUpdateProperty = ::updateProperty,
+                    onDeleteProperty = ::deleteProperty,
+                    onTagClick = onTagClick
                 )
             }
         }
 
-        HorizontalDivider(color = EspressoHairline)
-
-        // Editor Content Area
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Crossfade(targetState = state.editorMode, label = "editor_mode_transition") { mode ->
                 when (mode) {
                     EditorMode.WRITE -> {
-                        WritePane(
-                            textFieldValue = textFieldValue,
-                            syntaxHighlight = syntaxHighlight,
-                            onValueChange = { updated -> applyUserEdit(updated) }
-                        )
-                    }
-                    EditorMode.PREVIEW -> {
-                        MarkdownPreviewWebView(
-                            markdown = state.activeNoteContent,
-                            resolvedNormalizedTitles = resolvedNormalizedTitles,
-                            enabledSnippets = enabledSnippets,
-                            onWikiLinkClick = onWikiLinkClick,
-                            onTagClick = onTagClick,
-                            onCheckboxToggle = onCheckboxToggle,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    EditorMode.SPLIT -> {
-                        Row(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            EditorPropertiesHeader(isPreviewMode = false)
                             WritePane(
                                 textFieldValue = textFieldValue,
                                 syntaxHighlight = syntaxHighlight,
+                                fontSizeSp = editorFontSp,
                                 onValueChange = { updated -> applyUserEdit(updated) },
-                                modifier = Modifier.weight(1f).fillMaxHeight()
+                                modifier = Modifier.weight(1f)
                             )
-                            VerticalDivider(color = EspressoHairline)
+                        }
+                    }
+                    EditorMode.PREVIEW -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            EditorPropertiesHeader(isPreviewMode = true)
                             MarkdownPreviewWebView(
-                                markdown = state.activeNoteContent,
+                                markdown = textFieldValue.text,
                                 resolvedNormalizedTitles = resolvedNormalizedTitles,
                                 enabledSnippets = enabledSnippets,
+                                preferredFontSizeSp = previewFontSp,
+                                showFrontmatter = false,
                                 onWikiLinkClick = onWikiLinkClick,
                                 onTagClick = onTagClick,
                                 onCheckboxToggle = onCheckboxToggle,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
+                                modifier = Modifier.weight(1f).fillMaxWidth()
                             )
+                        }
+                    }
+                    EditorMode.SPLIT -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            EditorPropertiesHeader(isPreviewMode = false)
+                            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                WritePane(
+                                    textFieldValue = textFieldValue,
+                                    syntaxHighlight = syntaxHighlight,
+                                    fontSizeSp = editorFontSp,
+                                    onValueChange = { updated -> applyUserEdit(updated) },
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                                VerticalDivider(color = EspressoHairline)
+                                MarkdownPreviewWebView(
+                                    markdown = textFieldValue.text,
+                                    resolvedNormalizedTitles = resolvedNormalizedTitles,
+                                    enabledSnippets = enabledSnippets,
+                                    preferredFontSizeSp = previewFontSp,
+                                    showFrontmatter = false,
+                                    onWikiLinkClick = onWikiLinkClick,
+                                    onTagClick = onTagClick,
+                                    onCheckboxToggle = onCheckboxToggle,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
+        // Transient quiet Smart Paste confirmation pill
+        AnimatedVisibility(
+            visible = pasteStatusMessage != null,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 }
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(AmberContainer)
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .testTag("editor_paste_status_pill")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentPaste,
+                        contentDescription = null,
+                        tint = AmberPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = pasteStatusMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = ParchmentPrimary
+                    )
+                }
+            }
+        }
+
         // [[Wikilink]] Inline Autocomplete Strip
         if (state.editorMode != EditorMode.PREVIEW && autocompleteMatches.isNotEmpty()) {
+            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.45f))
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(EspressoSidebar)
-                    .border(width = 1.dp, color = EspressoHairline)
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 items(autocompleteMatches, key = { "ac_${it.id}" }) { candidate ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(999.dp))
                             .background(AmberContainer)
-                            .border(1.dp, AmberPrimary.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                             .clickable { insertAutocompleteNote(candidate.title) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = "[[${candidate.title}]]",
@@ -585,16 +868,16 @@ fun NoteEditorScreen(
             }
         }
 
-        // Formatting Toolbar (shown when Write or Split is active)
+        // Calmer Obsidian-Style Formatting Toolbar (History · Smart Paste · Everyday · More)
         if (state.editorMode != EditorMode.PREVIEW) {
+            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.45f))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(EspressoSidebar)
-                    .border(width = 1.dp, color = EspressoHairline)
+                    .background(EspressoSidebar.copy(alpha = 0.96f))
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 IconButton(
                     onClick = { performUndo() },
@@ -605,7 +888,7 @@ fun NoteEditorScreen(
                         imageVector = Icons.AutoMirrored.Filled.Undo,
                         contentDescription = "Undo",
                         tint = if (undoStack.isNotEmpty()) AmberPrimary else UmberMuted.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 IconButton(
@@ -617,10 +900,41 @@ fun NoteEditorScreen(
                         imageVector = Icons.AutoMirrored.Filled.Redo,
                         contentDescription = "Redo",
                         tint = if (redoStack.isNotEmpty()) AmberPrimary else UmberMuted.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                VerticalDivider(color = EspressoHairline, modifier = Modifier.height(24.dp).padding(horizontal = 2.dp))
+                VerticalDivider(
+                    color = EspressoHairline.copy(alpha = 0.5f),
+                    modifier = Modifier.height(20.dp).padding(horizontal = 4.dp)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(AmberContainer.copy(alpha = 0.85f))
+                        .clickable { performSmartPaste() }
+                        .padding(horizontal = 12.dp)
+                        .testTag("fmt_smart_paste")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentPaste,
+                        contentDescription = "Smart paste as Markdown",
+                        tint = AmberPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Paste",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = ParchmentPrimary
+                    )
+                }
+                VerticalDivider(
+                    color = EspressoHairline.copy(alpha = 0.5f),
+                    modifier = Modifier.height(20.dp).padding(horizontal = 6.dp)
+                )
                 ToolbarIconButton(Icons.Filled.Title, "Heading", "fmt_heading") {
                     applySnippet("## ")
                 }
@@ -639,6 +953,10 @@ fun NoteEditorScreen(
                 ToolbarIconButton(Icons.AutoMirrored.Filled.FormatListBulleted, "Bullet List", "fmt_list") {
                     applySnippet("- ")
                 }
+                VerticalDivider(
+                    color = EspressoHairline.copy(alpha = 0.5f),
+                    modifier = Modifier.height(20.dp).padding(horizontal = 4.dp)
+                )
                 ToolbarIconButton(Icons.Filled.Code, "Inline Code", "fmt_code") {
                     applySnippet("`", "`", "code")
                 }
@@ -663,7 +981,7 @@ fun NoteEditorScreen(
             noteTitle = activeNote.title,
             content = state.activeNoteContent,
             onJumpToHeading = { heading ->
-                val safeOffset = heading.charOffset.coerceIn(0, textFieldValue.text.length)
+                val safeOffset = (heading.charOffset - bodyStartOffset).coerceIn(0, textFieldValue.text.length)
                 textFieldValue = textFieldValue.copy(selection = TextRange(safeOffset))
                 if (state.editorMode == EditorMode.PREVIEW) {
                     onModeChange(EditorMode.WRITE)
@@ -690,25 +1008,27 @@ fun NoteEditorScreen(
 private fun WritePane(
     textFieldValue: TextFieldValue,
     syntaxHighlight: MarkdownSyntaxTransformation,
+    fontSizeSp: Float,
     onValueChange: (TextFieldValue) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val lineHeightSp = (fontSizeSp * 1.6f).sp
     Box(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
         if (textFieldValue.text.isEmpty()) {
             Text(
-                text = "Start writing in Markdown…\nUse [[Note Title]] for bidirectional links and #tags to organize.",
+                text = "Start writing…",
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 14.5.sp,
-                    lineHeight = 23.sp
+                    fontSize = fontSizeSp.sp,
+                    lineHeight = lineHeightSp
                 ),
-                color = UmberMuted
+                color = UmberMuted.copy(alpha = 0.75f)
             )
         }
         BasicTextField(
@@ -717,8 +1037,8 @@ private fun WritePane(
             visualTransformation = syntaxHighlight,
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 14.5.sp,
-                lineHeight = 23.sp,
+                fontSize = fontSizeSp.sp,
+                lineHeight = lineHeightSp,
                 color = ParchmentPrimary
             ),
             cursorBrush = SolidColor(AmberPrimary),
@@ -742,11 +1062,11 @@ private fun ModePillButton(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .height(36.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .height(34.dp)
+            .clip(RoundedCornerShape(999.dp))
             .background(if (selected) AmberPrimary else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 13.dp)
             .testTag(testTag)
     ) {
         Icon(
@@ -791,6 +1111,51 @@ private fun extractActiveWikiQuery(text: String, cursor: Int): String? {
     val afterOpen = prefix.substring(lastOpen + 2)
     if (afterOpen.contains("]]") || afterOpen.contains("\n") || afterOpen.contains("|")) return null
     return afterOpen
+}
+
+/**
+ * Detects an inserted multi-character paste chunk inside [updated] relative to [previous].
+ * If the pasted chunk contains HTML tags or Unicode bullets, returns a replacement
+ * [TextFieldValue] with clean Markdown; otherwise returns null so normal typing stays untouched.
+ */
+internal fun scanAndConvertNativePaste(
+    previous: TextFieldValue,
+    updated: TextFieldValue
+): TextFieldValue? {
+    val oldText = previous.text
+    val newText = updated.text
+    if (newText.length - oldText.length < 2) return null
+
+    var prefixLen = 0
+    val maxPrefix = minOf(oldText.length, newText.length)
+    while (prefixLen < maxPrefix && oldText[prefixLen] == newText[prefixLen]) {
+        prefixLen++
+    }
+
+    var suffixLen = 0
+    val maxSuffix = minOf(oldText.length - prefixLen, newText.length - prefixLen)
+    while (suffixLen < maxSuffix &&
+        oldText[oldText.length - 1 - suffixLen] == newText[newText.length - 1 - suffixLen]
+    ) {
+        suffixLen++
+    }
+
+    val insertedEnd = newText.length - suffixLen
+    if (insertedEnd <= prefixLen) return null
+    val insertedChunk = newText.substring(prefixLen, insertedEnd)
+
+    val result = HtmlToMarkdownConverter.convertIfFormattedText(insertedChunk)
+    if (!result.wasConverted || result.markdown == insertedChunk) return null
+
+    val replaced = buildString {
+        append(newText, 0, prefixLen)
+        append(result.markdown)
+        append(newText, insertedEnd, newText.length)
+    }
+    return TextFieldValue(
+        text = replaced,
+        selection = TextRange(prefixLen + result.markdown.length)
+    )
 }
 
 internal fun applySmartListEnter(previous: TextFieldValue, updated: TextFieldValue): TextFieldValue {

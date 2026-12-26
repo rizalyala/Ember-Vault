@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,7 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
@@ -38,20 +39,15 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.LibraryBooks
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,6 +55,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -66,13 +63,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,10 +79,10 @@ import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.CopperSecondary
-import com.example.ui.theme.EspressoCanvas
 import com.example.ui.theme.EspressoCard
 import com.example.ui.theme.EspressoHairline
 import com.example.ui.theme.EspressoSidebar
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ParchmentPrimary
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SageSuccess
@@ -101,7 +95,6 @@ fun SidebarDrawerContent(
     onNavigate: (WorkspaceDestination) -> Unit,
     onSelectNote: (NoteEntity) -> Unit,
     onSearchChange: (String) -> Unit,
-    onSelectTag: (String) -> Unit,
     onRequestNewFolder: () -> Unit,
     onRequestNewNote: () -> Unit,
     modifier: Modifier = Modifier
@@ -133,8 +126,8 @@ fun SidebarDrawerContent(
     Surface(
         modifier = modifier
             .fillMaxHeight()
-            .width(304.dp)
-            .border(width = 1.dp, color = EspressoHairline),
+            .width(296.dp)
+            .border(width = 0.75.dp, color = EspressoHairline.copy(alpha = 0.4f)),
         color = EspressoSidebar
     ) {
         Column(
@@ -143,86 +136,53 @@ fun SidebarDrawerContent(
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
-            // Atmospheric Vault Header Banner
-            Box(
+            // Soft Obsidian-style Vault Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp)
-                    .background(EspressoCanvas)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_parchment_constellation_1798080990692),
-                    contentDescription = stringResource(R.string.cd_vault_emblem),
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.85f
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    EspressoSidebar.copy(alpha = 0.86f),
-                                    EspressoSidebar
-                                )
-                            )
-                        )
-                )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontFamily = PlusJakartaSansFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = ParchmentPrimary
-                        )
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ParchmentPrimary
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(EspressoCard.copy(alpha = 0.9f))
-                            .clickable { onNavigate(WorkspaceDestination.SYNC) }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (state.syncSettings.folderUri != null) SageSuccess else UmberMuted
-                                )
-                        )
-                        Text(
-                            text = if (state.syncSettings.folderName != null) {
-                                "Sync: ${state.syncSettings.folderName}"
-                            } else {
-                                "${state.notes.size} local notes"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TaupeSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = if (state.syncSettings.folderName != null) {
+                            "Synced · ${state.syncSettings.folderName}"
+                        } else {
+                            "Saved on device"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.syncSettings.folderUri != null) SageSuccess else UmberMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { onNavigate(WorkspaceDestination.SETTINGS) }
+                    )
                 }
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (state.syncSettings.folderUri != null) SageSuccess else UmberMuted.copy(alpha = 0.45f))
+                )
             }
 
-            // Primary Navigation
+            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f))
+
+            // 5 Primary Navigation Destinations
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                 DrawerNavItem(
                     label = stringResource(R.string.nav_notes),
                     icon = if (state.destination == WorkspaceDestination.NOTES || state.destination == WorkspaceDestination.EDITOR) {
-                        Icons.Filled.LibraryBooks
-                    } else Icons.Outlined.LibraryBooks,
+                        Icons.AutoMirrored.Filled.LibraryBooks
+                    } else Icons.AutoMirrored.Outlined.LibraryBooks,
                     selected = state.destination == WorkspaceDestination.NOTES || state.destination == WorkspaceDestination.EDITOR,
                     badge = state.notes.size.toString(),
                     testTag = "drawer_nav_notes",
@@ -244,29 +204,6 @@ fun SidebarDrawerContent(
                     onClick = { onNavigate(WorkspaceDestination.TAGS) }
                 )
                 DrawerNavItem(
-                    label = stringResource(R.string.nav_snippets),
-                    icon = if (state.destination == WorkspaceDestination.SNIPPETS) Icons.Filled.Palette else Icons.Outlined.Palette,
-                    selected = state.destination == WorkspaceDestination.SNIPPETS,
-                    testTag = "drawer_nav_snippets",
-                    onClick = { onNavigate(WorkspaceDestination.SNIPPETS) }
-                )
-                DrawerNavItem(
-                    label = stringResource(R.string.nav_health),
-                    icon = if (state.destination == WorkspaceDestination.HEALTH) Icons.Filled.HealthAndSafety else Icons.Outlined.HealthAndSafety,
-                    selected = state.destination == WorkspaceDestination.HEALTH,
-                    badge = state.healthReport.totalActionableIssues.takeIf { it > 0 }?.toString(),
-                    testTag = "drawer_nav_health",
-                    onClick = { onNavigate(WorkspaceDestination.HEALTH) }
-                )
-                DrawerNavItem(
-                    label = stringResource(R.string.nav_trash),
-                    icon = if (state.destination == WorkspaceDestination.TRASH) Icons.Filled.DeleteOutline else Icons.Outlined.DeleteOutline,
-                    selected = state.destination == WorkspaceDestination.TRASH,
-                    badge = state.trashItems.size.takeIf { it > 0 }?.toString(),
-                    testTag = "drawer_nav_trash",
-                    onClick = { onNavigate(WorkspaceDestination.TRASH) }
-                )
-                DrawerNavItem(
                     label = stringResource(R.string.nav_copilot),
                     icon = if (state.destination == WorkspaceDestination.COPILOT) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome,
                     selected = state.destination == WorkspaceDestination.COPILOT,
@@ -275,26 +212,28 @@ fun SidebarDrawerContent(
                     onClick = { onNavigate(WorkspaceDestination.COPILOT) }
                 )
                 DrawerNavItem(
-                    label = stringResource(R.string.nav_sync),
-                    icon = if (state.destination == WorkspaceDestination.SYNC) Icons.Filled.Sync else Icons.Outlined.Sync,
-                    selected = state.destination == WorkspaceDestination.SYNC,
-                    testTag = "drawer_nav_sync",
-                    onClick = { onNavigate(WorkspaceDestination.SYNC) }
+                    label = stringResource(R.string.nav_settings),
+                    icon = if (state.destination == WorkspaceDestination.SETTINGS || state.destination == WorkspaceDestination.SYNC) {
+                        Icons.Filled.Settings
+                    } else Icons.Outlined.Settings,
+                    selected = state.destination == WorkspaceDestination.SETTINGS || state.destination == WorkspaceDestination.SYNC,
+                    testTag = "drawer_nav_settings",
+                    onClick = { onNavigate(WorkspaceDestination.SETTINGS) }
                 )
             }
 
-            HorizontalDivider(color = EspressoHairline, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f), modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
 
-            // Sidebar Search Input
+            // Soft Pill Sidebar Search Input
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .padding(horizontal = 14.dp, vertical = 6.dp)
                     .fillMaxWidth()
                     .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(EspressoCard)
-                    .padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(EspressoCard.copy(alpha = 0.8f))
+                    .padding(horizontal = 14.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.Search,
@@ -306,7 +245,7 @@ fun SidebarDrawerContent(
                 Box(modifier = Modifier.weight(1f)) {
                     if (state.searchQuery.isEmpty()) {
                         Text(
-                            text = "Filter vault…",
+                            text = "Find a note…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = UmberMuted
                         )
@@ -341,13 +280,13 @@ fun SidebarDrawerContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 6.dp, top = 4.dp),
+                    .padding(start = 16.dp, end = 6.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "VAULT FILES",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Files",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = UmberMuted
                 )
                 Row {
@@ -383,7 +322,6 @@ fun SidebarDrawerContent(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp)
             ) {
-                // Root notes directly at top
                 val rootNotes = groupedByFolder[""].orEmpty()
                 items(rootNotes, key = { "root_${it.id}" }) { note ->
                     SidebarNoteRow(
@@ -394,7 +332,6 @@ fun SidebarDrawerContent(
                     )
                 }
 
-                // Folders
                 val folders = groupedByFolder.keys.filter { it.isNotEmpty() }.sortedBy { it.lowercase() }
                 folders.forEach { folder ->
                     val folderNotes = groupedByFolder[folder].orEmpty()
@@ -463,42 +400,44 @@ fun SidebarDrawerContent(
                         }
                     }
                 }
+            }
 
-                // Quick tags at bottom of drawer
-                if (state.tags.isNotEmpty() && state.searchQuery.isBlank()) {
-                    item(key = "drawer_tags_header") {
-                        Column(modifier = Modifier.padding(top = 12.dp, bottom = 16.dp, start = 8.dp, end = 8.dp)) {
-                            HorizontalDivider(color = EspressoHairline, modifier = Modifier.padding(bottom = 10.dp))
-                            Text(
-                                text = "TOP TAGS",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = UmberMuted,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                state.tags.take(3).forEach { tagCount ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(AmberContainer.copy(alpha = 0.7f))
-                                            .clickable { onSelectTag(tagCount.tag) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = "#${tagCount.tag}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = AmberGlow,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            // Tucked Vault Tools Footer
+            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                TuckedToolChip(
+                    label = "CSS",
+                    icon = Icons.Filled.Palette,
+                    selected = state.destination == WorkspaceDestination.SNIPPETS,
+                    badge = null,
+                    testTag = "drawer_nav_snippets",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onNavigate(WorkspaceDestination.SNIPPETS) }
+                )
+                TuckedToolChip(
+                    label = "Health",
+                    icon = Icons.Filled.HealthAndSafety,
+                    selected = state.destination == WorkspaceDestination.HEALTH,
+                    badge = state.healthReport.totalActionableIssues.takeIf { it > 0 }?.toString(),
+                    testTag = "drawer_nav_health",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onNavigate(WorkspaceDestination.HEALTH) }
+                )
+                TuckedToolChip(
+                    label = "Trash",
+                    icon = Icons.Filled.DeleteOutline,
+                    selected = state.destination == WorkspaceDestination.TRASH,
+                    badge = state.trashItems.size.takeIf { it > 0 }?.toString(),
+                    testTag = "drawer_nav_trash",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onNavigate(WorkspaceDestination.TRASH) }
+                )
             }
         }
     }
@@ -548,6 +487,45 @@ private fun DrawerNavItem(
                 color = if (selected) AmberPrimary else UmberMuted
             )
         }
+    }
+}
+
+@Composable
+private fun TuckedToolChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    badge: String?,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) AmberContainer else EspressoCard.copy(alpha = 0.7f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) AmberGlow else TaupeSecondary,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = if (badge != null) "$label $badge" else label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) AmberGlow else TaupeSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

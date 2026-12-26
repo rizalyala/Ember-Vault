@@ -372,25 +372,30 @@ private fun QuickCommandRow(
     }
 }
 
-private fun highlightQuery(source: String, query: String) = buildAnnotatedString {
-    val q = query.trim()
-    if (q.isEmpty()) {
-        append(source)
-        return@buildAnnotatedString
-    }
-    val lowSource = source.lowercase()
-    val lowQuery = q.lowercase()
-    var cursor = 0
-    while (cursor < source.length) {
-        val idx = lowSource.indexOf(lowQuery, cursor)
-        if (idx < 0) {
-            append(source.substring(cursor))
-            break
+@Composable
+private fun highlightQuery(source: String, query: String) = run {
+    val highlightColor = AmberGlow
+    val highlightBg = AmberContainer
+    buildAnnotatedString {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            append(source)
+            return@buildAnnotatedString
         }
-        if (idx > cursor) append(source.substring(cursor, idx))
-        withStyle(SpanStyle(color = AmberGlow, background = AmberContainer, fontWeight = FontWeight.SemiBold)) {
-            append(source.substring(idx, idx + q.length))
+        val lowSource = source.lowercase()
+        val lowQuery = q.lowercase()
+        var cursor = 0
+        while (cursor < source.length) {
+            val idx = lowSource.indexOf(lowQuery, cursor)
+            if (idx < 0) {
+                append(source.substring(cursor))
+                break
+            }
+            if (idx > cursor) append(source.substring(cursor, idx))
+            withStyle(SpanStyle(color = highlightColor, background = highlightBg, fontWeight = FontWeight.SemiBold)) {
+                append(source.substring(idx, idx + q.length))
+            }
+            cursor = idx + q.length
         }
-        cursor = idx + q.length
     }
 }

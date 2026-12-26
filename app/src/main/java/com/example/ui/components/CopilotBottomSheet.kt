@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -106,17 +104,13 @@ fun CopilotBottomSheet(
     onSaveReplyAsNote: (String) -> Unit,
     onSaveConfiguration: (
         provider: CopilotProvider,
-        baseUrl: String,
         modelName: String,
-        apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        apiKeyInput: String?
     ) -> Unit,
-    onTestConnection: (
+    onVerifyAndLoadModels: (
         provider: CopilotProvider,
-        baseUrl: String,
-        modelName: String,
         apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        preferredModelName: String?
     ) -> Unit,
     onClearKey: () -> Unit,
     onClearError: () -> Unit,
@@ -124,7 +118,7 @@ fun CopilotBottomSheet(
     onDismiss: () -> Unit
 ) {
     val activeNote = state.activeNote ?: return
-    val copilot = state.copilot
+    val assistant = state.copilot
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var promptText by remember { mutableStateOf("") }
     var showAttachPicker by remember { mutableStateOf(false) }
@@ -133,12 +127,12 @@ fun CopilotBottomSheet(
     val contextNotes = remember(
         activeNote.id,
         state.activeNoteContent,
-        copilot.sheetIncludeActiveNote,
-        copilot.sheetAttachedNoteIds,
+        assistant.sheetIncludeActiveNote,
+        assistant.sheetAttachedNoteIds,
         state.notes
     ) {
         buildList {
-            if (copilot.sheetIncludeActiveNote) {
+            if (assistant.sheetIncludeActiveNote) {
                 add(
                     CopilotContextNote(
                         noteId = activeNote.id,
@@ -149,7 +143,7 @@ fun CopilotBottomSheet(
                 )
             }
             val notesById = state.notes.associateBy { it.id }
-            copilot.sheetAttachedNoteIds.forEach { id ->
+            assistant.sheetAttachedNoteIds.forEach { id ->
                 if (id != activeNote.id) {
                     notesById[id]?.let { n ->
                         add(
@@ -195,7 +189,7 @@ fun CopilotBottomSheet(
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = AmberPrimary)
                     Column {
                         Text(
-                            text = "Note Copilot",
+                            text = "Note Assistant",
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontFamily = PlusJakartaSansFontFamily,
                                 fontWeight = FontWeight.Bold
@@ -203,7 +197,7 @@ fun CopilotBottomSheet(
                             color = ParchmentPrimary
                         )
                         Text(
-                            text = "${copilot.config.provider.label} · ${copilot.config.modelName}",
+                            text = "${assistant.config.provider.label} · ${assistant.config.modelName}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                             color = TaupeSecondary,
                             maxLines = 1,
@@ -212,7 +206,7 @@ fun CopilotBottomSheet(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (copilot.sheetMessages.isNotEmpty()) {
+                    if (assistant.sheetMessages.isNotEmpty()) {
                         IconButton(
                             onClick = onClearConversation,
                             modifier = Modifier.testTag("copilot_sheet_clear_button")
@@ -224,12 +218,12 @@ fun CopilotBottomSheet(
                         onClick = { showSettingsDialog = true },
                         modifier = Modifier.testTag("copilot_sheet_settings_button")
                     ) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Copilot provider settings", tint = AmberPrimary)
+                        Icon(Icons.Filled.Settings, contentDescription = "Assistant API key and model settings", tint = AmberPrimary)
                     }
                 }
             }
 
-            if (copilot.isGenerating) {
+            if (assistant.isGenerating) {
                 LinearProgressIndicator(
                     color = AmberPrimary,
                     trackColor = EspressoCard,
@@ -248,14 +242,13 @@ fun CopilotBottomSheet(
                     .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                if (!copilot.config.isReadyToRun) {
+                if (!assistant.config.isReadyToRun) {
                     CopilotSetupBanner(
-                        config = copilot.config,
                         onOpenSettings = { showSettingsDialog = true }
                     )
                 }
 
-                copilot.errorMessage?.let { err ->
+                assistant.errorMessage?.let { err ->
                     CopilotErrorCard(
                         message = err,
                         onOpenSettings = { showSettingsDialog = true },
@@ -265,7 +258,7 @@ fun CopilotBottomSheet(
 
                 CopilotContextStrip(
                     contextNotes = contextNotes,
-                    activeNoteIncluded = copilot.sheetIncludeActiveNote,
+                    activeNoteIncluded = assistant.sheetIncludeActiveNote,
                     activeNoteTitle = activeNote.title,
                     onToggleActiveNote = onToggleIncludeActiveNote,
                     onRemoveAttachedNote = { id -> onToggleAttachedNote(id) },
@@ -286,9 +279,9 @@ fun CopilotBottomSheet(
                 ) {
                     CopilotNoteAction.entries.forEach { action ->
                         FilterChip(
-                            selected = copilot.draftActionResult?.action == action,
+                            selected = assistant.draftActionResult?.action == action,
                             onClick = { onRunNoteAction(action) },
-                            enabled = !copilot.isGenerating && copilot.config.isReadyToRun,
+                            enabled = !assistant.isGenerating && assistant.config.isReadyToRun,
                             leadingIcon = {
                                 Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(15.dp))
                             },
@@ -305,9 +298,9 @@ fun CopilotBottomSheet(
                         )
                     }
                     FilterChip(
-                        selected = copilot.linkTagSuggestions != null,
+                        selected = assistant.linkTagSuggestions != null,
                         onClick = onSuggestLinksAndTags,
-                        enabled = !copilot.isGenerating && copilot.config.isReadyToRun,
+                        enabled = !assistant.isGenerating && assistant.config.isReadyToRun,
                         leadingIcon = {
                             Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(15.dp))
                         },
@@ -324,9 +317,8 @@ fun CopilotBottomSheet(
                     )
                 }
 
-                // Draft Action Preview Card (Summarize / Rewrite / Expand)
-                AnimatedVisibility(visible = copilot.draftActionResult != null) {
-                    copilot.draftActionResult?.let { draft ->
+                AnimatedVisibility(visible = assistant.draftActionResult != null) {
+                    assistant.draftActionResult?.let { draft ->
                         DraftActionPreviewCard(
                             draft = draft,
                             onInsertAppend = { onApplyDraftAction(CopilotApplyMode.APPEND) },
@@ -336,9 +328,8 @@ fun CopilotBottomSheet(
                     }
                 }
 
-                // Link & Tag Suggestions Card
-                AnimatedVisibility(visible = copilot.linkTagSuggestions != null) {
-                    copilot.linkTagSuggestions?.let { suggestions ->
+                AnimatedVisibility(visible = assistant.linkTagSuggestions != null) {
+                    assistant.linkTagSuggestions?.let { suggestions ->
                         LinkTagSuggestionCard(
                             suggestions = suggestions,
                             onApply = onApplySuggestions,
@@ -347,15 +338,14 @@ fun CopilotBottomSheet(
                     }
                 }
 
-                // In-Note Q&A Thread
-                if (copilot.sheetMessages.isNotEmpty()) {
+                if (assistant.sheetMessages.isNotEmpty()) {
                     HorizontalDivider(color = EspressoHairline)
                     Text(
                         text = "NOTE Q&A",
                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
                         color = UmberMuted
                     )
-                    copilot.sheetMessages.forEach { msg ->
+                    assistant.sheetMessages.forEach { msg ->
                         CopilotMessageBubble(
                             message = msg,
                             onCitationClick = { title ->
@@ -376,12 +366,12 @@ fun CopilotBottomSheet(
             CopilotComposerBar(
                 promptText = promptText,
                 onPromptChange = { promptText = it },
-                isGenerating = copilot.isGenerating,
-                enabled = copilot.config.isReadyToRun,
-                placeholder = if (copilot.config.isReadyToRun) {
-                    "Ask about \"${activeNote.title}\"…"
+                isGenerating = assistant.isGenerating,
+                enabled = assistant.config.isReadyToRun,
+                placeholder = if (assistant.config.isReadyToRun) {
+                    "Ask Assistant about \"${activeNote.title}\"…"
                 } else {
-                    "Configure API key above first…"
+                    "Enter your API key above first…"
                 },
                 onSend = {
                     val toSend = promptText
@@ -396,7 +386,7 @@ fun CopilotBottomSheet(
     if (showAttachPicker) {
         CopilotContextPickerDialog(
             allNotes = state.notes,
-            selectedNoteIds = copilot.sheetAttachedNoteIds,
+            selectedNoteIds = assistant.sheetAttachedNoteIds,
             excludeNoteId = activeNote.id,
             onConfirmSelection = onSetAttachedNotes,
             onDismiss = { showAttachPicker = false }
@@ -405,10 +395,12 @@ fun CopilotBottomSheet(
 
     if (showSettingsDialog) {
         CopilotProviderSettingsDialog(
-            config = copilot.config,
-            connectionStatus = copilot.connectionStatus,
+            config = assistant.config,
+            availableModels = assistant.availableModels,
+            isFetchingModels = assistant.isFetchingModels,
+            connectionStatus = assistant.connectionStatus,
             onSave = onSaveConfiguration,
-            onTestConnection = onTestConnection,
+            onVerifyAndLoadModels = onVerifyAndLoadModels,
             onClearKey = onClearKey,
             onDismiss = { showSettingsDialog = false }
         )
@@ -460,7 +452,7 @@ private fun DraftActionPreviewCard(
                 .padding(10.dp)
         )
         Text(
-            text = "Applying automatically saves a Pre-Copilot snapshot to Version History.",
+            text = "Applying automatically saves a Pre-Assistant snapshot to Version History.",
             style = MaterialTheme.typography.labelSmall,
             color = UmberMuted
         )

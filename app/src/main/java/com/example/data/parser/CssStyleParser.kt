@@ -6,22 +6,12 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import com.example.data.local.CssSnippetEntity
-import com.example.ui.theme.AmberGlow
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.DmSansFontFamily
-import com.example.ui.theme.EspressoCanvas
-import com.example.ui.theme.EspressoCard
-import com.example.ui.theme.EspressoHairline
-import com.example.ui.theme.EspressoSidebar
+import com.example.ui.theme.EmberPalette
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LightEmberPalette
 import com.example.ui.theme.NewsreaderFontFamily
-import com.example.ui.theme.ParchmentPrimary
 import com.example.ui.theme.PlusJakartaSansFontFamily
-import com.example.ui.theme.SageSuccess
-import com.example.ui.theme.TaupeSecondary
-import com.example.ui.theme.TerracottaError
-import com.example.ui.theme.UmberMuted
 import java.util.Locale
 
 data class ResolvedElementStyle(
@@ -48,17 +38,17 @@ data class ResolvedElementStyle(
 )
 
 data class ResolvedPreviewTheme(
-    val bgPrimary: Color = EspressoCanvas,
-    val bgSurface: Color = EspressoSidebar,
-    val bgElevated: Color = EspressoCard,
-    val borderSubtle: Color = EspressoHairline,
-    val textPrimary: Color = ParchmentPrimary,
-    val textSecondary: Color = TaupeSecondary,
-    val textMuted: Color = UmberMuted,
-    val accentAmber: Color = AmberPrimary,
-    val accentCopper: Color = CopperSecondary,
-    val accentSage: Color = SageSuccess,
-    val accentTerracotta: Color = TerracottaError,
+    val bgPrimary: Color = LightEmberPalette.canvas,
+    val bgSurface: Color = LightEmberPalette.sidebar,
+    val bgElevated: Color = LightEmberPalette.card,
+    val borderSubtle: Color = LightEmberPalette.hairline,
+    val textPrimary: Color = LightEmberPalette.inkPrimary,
+    val textSecondary: Color = LightEmberPalette.inkSecondary,
+    val textMuted: Color = LightEmberPalette.inkMuted,
+    val accentAmber: Color = LightEmberPalette.primary,
+    val accentCopper: Color = LightEmberPalette.secondary,
+    val accentSage: Color = LightEmberPalette.success,
+    val accentTerracotta: Color = LightEmberPalette.error,
     val baseFontSizeSp: Float = 15.5f,
     val baseLineHeight: Float = 1.62f,
     val baseFontFamily: FontFamily = DmSansFontFamily,
@@ -118,15 +108,15 @@ object CssStyleParser {
         "cream" to Color(0xFFF5EBDC),
         "parchment" to Color(0xFFF2EAE1),
         "black" to Color(0xFF000000),
-        "amber" to AmberPrimary,
+        "amber" to LightEmberPalette.warning,
         "gold" to Color(0xFFF4C46A),
         "orange" to Color(0xFFE58E35),
-        "copper" to CopperSecondary,
+        "copper" to LightEmberPalette.secondary,
         "coral" to Color(0xFFE07A5F),
         "red" to Color(0xFFD66A5C),
-        "terracotta" to TerracottaError,
-        "green" to SageSuccess,
-        "sage" to SageSuccess,
+        "terracotta" to LightEmberPalette.error,
+        "green" to LightEmberPalette.success,
+        "sage" to LightEmberPalette.success,
         "emerald" to Color(0xFF6BA87D),
         "cyan" to Color(0xFF67B7B5),
         "teal" to Color(0xFF5FA8A5),
@@ -139,24 +129,11 @@ object CssStyleParser {
         "brown" to Color(0xFF7B5740)
     )
 
-    fun resolve(enabledSnippets: List<CssSnippetEntity>): ResolvedPreviewTheme {
-        val variables = mutableMapOf(
-            "--bg-primary" to "#FBF8F3",
-            "--bg-surface" to "#F4EFE6",
-            "--bg-elevated" to "#F1EBE1",
-            "--border-subtle" to "#E2D7C7",
-            "--text-primary" to "#211B16",
-            "--text-secondary" to "#5E5247",
-            "--text-muted" to "#8A7C6E",
-            "--accent-amber" to "#A84A1A",
-            "--accent-copper" to "#B86B1F",
-            "--accent-sage" to "#3F6A4A",
-            "--accent-terracotta" to "#B0413E",
-            "--line-height" to "1.65",
-            "--font-serif" to "serif",
-            "--font-sans" to "sans",
-            "--font-mono" to "mono"
-        )
+    fun resolve(
+        enabledSnippets: List<CssSnippetEntity>,
+        basePalette: EmberPalette = LightEmberPalette
+    ): ResolvedPreviewTheme {
+        val variables = basePalette.toCssVariables()
 
         val rawCombined = enabledSnippets.joinToString("\n") { it.cssContent }
         val cleaned = COMMENT_REGEX.replace(rawCombined, "")
@@ -191,10 +168,10 @@ object CssStyleParser {
         val bodyStyle = elementStyles["body"]
         val bgPrimary = bodyStyle?.backgroundColor
             ?: parseColor(variables["--bg-primary"], variables)
-            ?: EspressoCanvas
+            ?: basePalette.canvas
         val textPrimary = bodyStyle?.color
             ?: parseColor(variables["--text-primary"], variables)
-            ?: ParchmentPrimary
+            ?: basePalette.inkPrimary
         val baseLineHeight = variables["--line-height"]?.toFloatOrNull()
             ?: bodyStyle?.lineHeightMultiplier
             ?: 1.62f
@@ -203,16 +180,16 @@ object CssStyleParser {
 
         return ResolvedPreviewTheme(
             bgPrimary = bgPrimary,
-            bgSurface = parseColor(variables["--bg-surface"], variables) ?: EspressoSidebar,
-            bgElevated = parseColor(variables["--bg-elevated"], variables) ?: EspressoCard,
-            borderSubtle = parseColor(variables["--border-subtle"], variables) ?: EspressoHairline,
+            bgSurface = parseColor(variables["--bg-surface"], variables) ?: basePalette.sidebar,
+            bgElevated = parseColor(variables["--bg-elevated"], variables) ?: basePalette.card,
+            borderSubtle = parseColor(variables["--border-subtle"], variables) ?: basePalette.hairline,
             textPrimary = textPrimary,
-            textSecondary = parseColor(variables["--text-secondary"], variables) ?: TaupeSecondary,
-            textMuted = parseColor(variables["--text-muted"], variables) ?: UmberMuted,
-            accentAmber = parseColor(variables["--accent-amber"], variables) ?: AmberPrimary,
-            accentCopper = parseColor(variables["--accent-copper"], variables) ?: CopperSecondary,
-            accentSage = parseColor(variables["--accent-sage"], variables) ?: SageSuccess,
-            accentTerracotta = parseColor(variables["--accent-terracotta"], variables) ?: TerracottaError,
+            textSecondary = parseColor(variables["--text-secondary"], variables) ?: basePalette.inkSecondary,
+            textMuted = parseColor(variables["--text-muted"], variables) ?: basePalette.inkMuted,
+            accentAmber = parseColor(variables["--accent-amber"], variables) ?: basePalette.primary,
+            accentCopper = parseColor(variables["--accent-copper"], variables) ?: basePalette.secondary,
+            accentSage = parseColor(variables["--accent-sage"], variables) ?: basePalette.success,
+            accentTerracotta = parseColor(variables["--accent-terracotta"], variables) ?: basePalette.error,
             baseFontSizeSp = baseFontSize.coerceIn(11f, 26f),
             baseLineHeight = baseLineHeight.coerceIn(1.15f, 2.3f),
             baseFontFamily = baseFontFamily,
@@ -446,14 +423,14 @@ object CssStyleParser {
                         val r = hex[0].toString().repeat(2)
                         val g = hex[1].toString().repeat(2)
                         val b = hex[2].toString().repeat(2)
-                        Color(android.graphics.Color.parseColor("#$r$g$b"))
+                        Color("FF$r$g$b".toLong(16))
                     }
-                    6 -> Color(android.graphics.Color.parseColor("#$hex"))
+                    6 -> Color("FF$hex".toLong(16))
                     8 -> {
                         // CSS #RRGGBBAA -> Android #AARRGGBB
                         val rrggbb = hex.substring(0, 6)
                         val aa = hex.substring(6, 8)
-                        Color(android.graphics.Color.parseColor("#$aa$rrggbb"))
+                        Color("$aa$rrggbb".toLong(16))
                     }
                     else -> null
                 }

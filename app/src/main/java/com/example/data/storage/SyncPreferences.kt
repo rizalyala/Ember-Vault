@@ -31,6 +31,26 @@ data class SyncSettings(
         get() = folderUri != null
 }
 
+enum class EditorTextScale(val label: String, val editorSp: Float, val previewSp: Float) {
+    COMPACT("Compact", 13.5f, 14f),
+    COMFORTABLE("Comfortable", 15f, 16f),
+    LARGE("Large", 17f, 18f)
+}
+
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+data class AppPreferences(
+    val defaultEditorMode: String = "PREVIEW",
+    val editorTextScale: EditorTextScale = EditorTextScale.COMFORTABLE,
+    val compactNoteRows: Boolean = false,
+    val smartListContinuation: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM
+)
+
 class SyncPreferences(private val context: Context) {
 
     private object Keys {
@@ -42,6 +62,11 @@ class SyncPreferences(private val context: Context) {
         val SEEDED = booleanPreferencesKey("seeded_starter_vault")
         val AUTO_SYNC_ENABLED = booleanPreferencesKey("auto_sync_enabled")
         val LOCKED_VAULT_ID = stringPreferencesKey("locked_vault_id")
+        val DEFAULT_EDITOR_MODE = stringPreferencesKey("default_editor_mode")
+        val EDITOR_TEXT_SCALE = stringPreferencesKey("editor_text_scale")
+        val COMPACT_NOTE_ROWS = booleanPreferencesKey("compact_note_rows")
+        val SMART_LIST_CONTINUATION = booleanPreferencesKey("smart_list_continuation")
+        val THEME_MODE = stringPreferencesKey("app_theme_mode")
     }
 
     val settingsFlow: Flow<SyncSettings> = context.syncDataStore.data.map { prefs ->
@@ -57,6 +82,53 @@ class SyncPreferences(private val context: Context) {
             autoSyncEnabled = prefs[Keys.AUTO_SYNC_ENABLED] ?: true,
             lockedVaultId = prefs[Keys.LOCKED_VAULT_ID]
         )
+    }
+
+    val appPreferencesFlow: Flow<AppPreferences> = context.syncDataStore.data.map { prefs ->
+        val defaultMode = prefs[Keys.DEFAULT_EDITOR_MODE] ?: "PREVIEW"
+        val scaleRaw = prefs[Keys.EDITOR_TEXT_SCALE] ?: EditorTextScale.COMFORTABLE.name
+        val scale = runCatching { EditorTextScale.valueOf(scaleRaw) }
+            .getOrDefault(EditorTextScale.COMFORTABLE)
+        val themeRaw = prefs[Keys.THEME_MODE] ?: AppThemeMode.SYSTEM.name
+        val themeMode = runCatching { AppThemeMode.valueOf(themeRaw) }
+            .getOrDefault(AppThemeMode.SYSTEM)
+        AppPreferences(
+            defaultEditorMode = if (defaultMode == "WRITE") "WRITE" else "PREVIEW",
+            editorTextScale = scale,
+            compactNoteRows = prefs[Keys.COMPACT_NOTE_ROWS] ?: false,
+            smartListContinuation = prefs[Keys.SMART_LIST_CONTINUATION] ?: true,
+            themeMode = themeMode
+        )
+    }
+
+    suspend fun setDefaultEditorMode(modeName: String) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_EDITOR_MODE] = if (modeName == "WRITE") "WRITE" else "PREVIEW"
+        }
+    }
+
+    suspend fun setEditorTextScale(scale: EditorTextScale) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.EDITOR_TEXT_SCALE] = scale.name
+        }
+    }
+
+    suspend fun setCompactNoteRows(compact: Boolean) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.COMPACT_NOTE_ROWS] = compact
+        }
+    }
+
+    suspend fun setSmartListContinuation(enabled: Boolean) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.SMART_LIST_CONTINUATION] = enabled
+        }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.name
+        }
     }
 
     suspend fun bindVaultFolder(uri: String, displayName: String?, vaultId: String) {

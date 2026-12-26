@@ -47,6 +47,7 @@ import com.example.data.local.CssSnippetEntity
 import com.example.data.parser.CssStyleParser
 import com.example.data.parser.MarkdownParser
 import com.example.data.parser.ResolvedPreviewTheme
+import com.example.ui.theme.EmberTheme
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import java.util.Locale
@@ -79,10 +80,26 @@ fun MarkdownPreviewWebView(
     onTagClick: (String) -> Unit,
     onCheckboxToggle: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    compactPreview: Boolean = false
+    compactPreview: Boolean = false,
+    preferredFontSizeSp: Float? = null,
+    showFrontmatter: Boolean = true
 ) {
-    val theme = remember(enabledSnippets) { CssStyleParser.resolve(enabledSnippets) }
-    val blocks = remember(markdown) { parseBlocks(markdown) }
+    val activePalette = EmberTheme.palette
+    val baseTheme = remember(enabledSnippets, activePalette) {
+        CssStyleParser.resolve(enabledSnippets, activePalette)
+    }
+    val theme = remember(baseTheme, preferredFontSizeSp) {
+        if (preferredFontSizeSp != null) {
+            baseTheme.copy(baseFontSizeSp = preferredFontSizeSp)
+        } else {
+            baseTheme
+        }
+    }
+    val blocks = remember(markdown, showFrontmatter) {
+        parseBlocks(markdown).let { parsed ->
+            if (showFrontmatter) parsed else parsed.filterNot { it is MdBlock.Frontmatter }
+        }
+    }
     val scrollState = rememberScrollState()
     val horizontalPad = if (compactPreview) 14.dp else 20.dp
     val topPad = if (compactPreview) 12.dp else 18.dp

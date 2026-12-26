@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,8 +31,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -52,12 +53,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.copilot.AssistantModelOption
 import com.example.data.copilot.CopilotConfig
 import com.example.data.copilot.CopilotConnectionStatus
 import com.example.data.copilot.CopilotContextNote
@@ -95,7 +96,6 @@ import com.example.ui.theme.EspressoCanvas
 import com.example.ui.theme.EspressoCard
 import com.example.ui.theme.EspressoElevated
 import com.example.ui.theme.EspressoHairline
-import com.example.ui.theme.EspressoSidebar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.OnAmber
 import com.example.ui.theme.ParchmentPrimary
@@ -120,7 +120,6 @@ fun copilotFieldColors() = OutlinedTextFieldDefaults.colors(
 
 @Composable
 fun CopilotSetupBanner(
-    config: CopilotConfig,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -136,7 +135,7 @@ fun CopilotSetupBanner(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Filled.Key, contentDescription = null, tint = AmberPrimary, modifier = Modifier.size(18.dp))
             Text(
-                text = "Bring Your Own API Key",
+                text = "Connect Your AI Key",
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontFamily = PlusJakartaSansFontFamily,
                     fontWeight = FontWeight.Bold
@@ -145,7 +144,7 @@ fun CopilotSetupBanner(
             )
         }
         Text(
-            text = "Add your ${config.provider.label} or OpenAI-compatible API key to chat with selected notes, summarize drafts, and suggest [[wikilinks]]. Your key is encrypted locally on-device.",
+            text = "Paste your Gemini, OpenAI, or OpenRouter API key and select a model to chat with chosen notes, summarize drafts, and suggest [[wikilinks]]. Your key stays encrypted on-device.",
             style = MaterialTheme.typography.bodySmall,
             color = TaupeSecondary
         )
@@ -156,9 +155,9 @@ fun CopilotSetupBanner(
                 .fillMaxWidth()
                 .testTag("copilot_open_key_setup_button")
         ) {
-            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Configure Provider & Key")
+            Text("Enter API Key & Choose Model")
         }
     }
 }
@@ -251,7 +250,7 @@ fun CopilotContextStrip(
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             imageVector = Icons.Filled.Close,
-                            contentDescription = "Remove ${item.title} from Copilot context",
+                            contentDescription = "Remove ${item.title} from Assistant context",
                             tint = AmberGlow,
                             modifier = Modifier.size(14.dp)
                         )
@@ -317,7 +316,7 @@ fun CopilotMessageBubble(
                     )
                 }
                 Text(
-                    text = if (isUser) "You" else "Copilot",
+                    text = if (isUser) "You" else "Assistant",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = if (isUser) TaupeSecondary else AmberPrimary
                 )
@@ -333,7 +332,7 @@ fun CopilotMessageBubble(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.ContentCopy,
-                            contentDescription = "Copy Copilot reply",
+                            contentDescription = "Copy Assistant reply",
                             tint = TaupeSecondary,
                             modifier = Modifier.size(16.dp)
                         )
@@ -344,7 +343,7 @@ fun CopilotMessageBubble(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.NoteAdd,
-                            contentDescription = "Save Copilot reply as note",
+                            contentDescription = "Save Assistant reply as note",
                             tint = AmberPrimary,
                             modifier = Modifier.size(17.dp)
                         )
@@ -493,7 +492,7 @@ fun CopilotErrorCard(
             }
         }
         TextButton(onClick = onOpenSettings) {
-            Text("Check Provider & Key Settings", color = TerracottaError)
+            Text("Check API Key & Model Settings", color = TerracottaError)
         }
     }
 }
@@ -535,7 +534,7 @@ fun CopilotContextPickerDialog(
                     color = ParchmentPrimary
                 )
                 Text(
-                    text = "Only checked notes are shared with your AI provider.",
+                    text = "Only checked notes are shared with your Assistant.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TaupeSecondary
                 )
@@ -631,30 +630,45 @@ fun CopilotContextPickerDialog(
 @Composable
 fun CopilotProviderSettingsDialog(
     config: CopilotConfig,
+    availableModels: List<AssistantModelOption>,
+    isFetchingModels: Boolean,
     connectionStatus: CopilotConnectionStatus,
     onSave: (
         provider: CopilotProvider,
-        baseUrl: String,
         modelName: String,
-        apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        apiKeyInput: String?
     ) -> Unit,
-    onTestConnection: (
+    onVerifyAndLoadModels: (
         provider: CopilotProvider,
-        baseUrl: String,
-        modelName: String,
         apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        preferredModelName: String?
     ) -> Unit,
     onClearKey: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedProvider by remember(config.provider) { mutableStateOf(config.provider) }
-    var baseUrl by remember(config.baseUrl) { mutableStateOf(config.baseUrl) }
-    var modelName by remember(config.modelName) { mutableStateOf(config.modelName) }
+    var selectedModel by remember(config.modelName) { mutableStateOf(config.modelName) }
     var apiKeyInput by remember { mutableStateOf("") }
     var revealKey by remember { mutableStateOf(false) }
-    var allowLocalHttp by remember(config.allowInsecureLocalHttp) { mutableStateOf(config.allowInsecureLocalHttp) }
+
+    val modelsToShow = remember(selectedProvider, config.provider, availableModels) {
+        val base = if (selectedProvider == config.provider && availableModels.isNotEmpty()) {
+            availableModels
+        } else {
+            selectedProvider.curatedModels
+        }
+        base
+    }
+
+    // Keep selectedModel synced when live models replace curated list
+    LaunchedEffect(modelsToShow) {
+        if (modelsToShow.isNotEmpty() && modelsToShow.none { it.id == selectedModel }) {
+            selectedModel = modelsToShow.first().id
+        }
+    }
+
+    val hasAnyKey = apiKeyInput.isNotBlank() || config.hasStoredKey
+    val showModelStep = hasAnyKey || connectionStatus is CopilotConnectionStatus.Connected
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -662,7 +676,7 @@ fun CopilotProviderSettingsDialog(
         title = {
             Column {
                 Text(
-                    text = "Copilot BYOK Settings",
+                    text = "Assistant Setup",
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.Bold
@@ -670,7 +684,7 @@ fun CopilotProviderSettingsDialog(
                     color = ParchmentPrimary
                 )
                 Text(
-                    text = "Keys are encrypted locally via Android Keystore.",
+                    text = "Step 1: Paste your API key · Step 2: Pick a model.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TaupeSecondary
                 )
@@ -678,71 +692,24 @@ fun CopilotProviderSettingsDialog(
         },
         text = {
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.heightIn(max = 420.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.heightIn(max = 440.dp)
             ) {
-                item {
-                    Text("PROVIDER", style = MaterialTheme.typography.labelSmall, color = UmberMuted)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CopilotProvider.entries.forEach { p ->
-                            FilterChip(
-                                selected = selectedProvider == p,
-                                onClick = {
-                                    selectedProvider = p
-                                    baseUrl = p.defaultBaseUrl
-                                    modelName = p.defaultModel
-                                    if (p == CopilotProvider.CUSTOM) allowLocalHttp = true
-                                },
-                                label = { Text(p.label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AmberContainer,
-                                    selectedLabelColor = AmberGlow,
-                                    containerColor = EspressoCanvas,
-                                    labelColor = TaupeSecondary
-                                ),
-                                border = null,
-                                modifier = Modifier.testTag("copilot_provider_${p.name}")
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    OutlinedTextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it },
-                        label = { Text("Base URL") },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        colors = copilotFieldColors(),
-                        modifier = Modifier.fillMaxWidth().testTag("copilot_base_url_input")
-                    )
-                }
-
-                item {
-                    OutlinedTextField(
-                        value = modelName,
-                        onValueChange = { modelName = it },
-                        label = { Text("Model ID") },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        colors = copilotFieldColors(),
-                        modifier = Modifier.fillMaxWidth().testTag("copilot_model_input")
-                    )
-                }
-
                 item {
                     OutlinedTextField(
                         value = apiKeyInput,
-                        onValueChange = { apiKeyInput = it },
+                        onValueChange = { newText ->
+                            apiKeyInput = newText
+                            val detected = CopilotProvider.detectFromApiKey(newText)
+                            if (detected != null && detected != selectedProvider) {
+                                selectedProvider = detected
+                                selectedModel = detected.defaultModel
+                            }
+                        },
                         label = {
                             Text(
-                                if (config.hasStoredKey) "API Key (leave blank to keep existing)"
-                                else "API Key (${selectedProvider.keyHint})"
+                                if (config.hasStoredKey) "API Key (leave blank to keep saved)"
+                                else "Paste AI API Key (${selectedProvider.keyHint})"
                             )
                         },
                         singleLine = true,
@@ -758,8 +725,11 @@ fun CopilotProviderSettingsDialog(
                         },
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         colors = copilotFieldColors(),
-                        modifier = Modifier.fillMaxWidth().testTag("copilot_api_key_input")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("copilot_api_key_input")
                     )
+
                     if (config.hasStoredKey) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -783,25 +753,34 @@ fun CopilotProviderSettingsDialog(
                     }
                 }
 
-                if (selectedProvider == CopilotProvider.CUSTOM) {
-                    item {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Allow Local HTTP", style = MaterialTheme.typography.bodySmall, color = ParchmentPrimary)
-                                Text(
-                                    "Permits http:// for localhost or LAN Ollama servers.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = UmberMuted
-                                )
-                            }
-                            Switch(
-                                checked = allowLocalHttp,
-                                onCheckedChange = { allowLocalHttp = it },
-                                colors = SwitchDefaults.colors(checkedThumbColor = OnAmber, checkedTrackColor = AmberPrimary)
+                item {
+                    val detected = CopilotProvider.detectFromApiKey(apiKeyInput)
+                    Text(
+                        text = if (detected != null) "DETECTED PROVIDER" else "PROVIDER",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = UmberMuted
+                    )
+                    Spacer(Modifier.padding(top = 4.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CopilotProvider.entries.forEach { p ->
+                            FilterChip(
+                                selected = selectedProvider == p,
+                                onClick = {
+                                    selectedProvider = p
+                                    selectedModel = p.defaultModel
+                                },
+                                label = { Text(p.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AmberContainer,
+                                    selectedLabelColor = AmberGlow,
+                                    containerColor = EspressoCanvas,
+                                    labelColor = TaupeSecondary
+                                ),
+                                border = null,
+                                modifier = Modifier.testTag("copilot_provider_${p.name}")
                             )
                         }
                     }
@@ -810,23 +789,28 @@ fun CopilotProviderSettingsDialog(
                 item {
                     OutlinedButton(
                         onClick = {
-                            onTestConnection(
+                            onVerifyAndLoadModels(
                                 selectedProvider,
-                                baseUrl,
-                                modelName,
                                 apiKeyInput.takeIf { it.isNotBlank() },
-                                allowLocalHttp
+                                selectedModel
                             )
                         },
-                        enabled = connectionStatus !is CopilotConnectionStatus.Testing,
-                        modifier = Modifier.fillMaxWidth().testTag("copilot_test_connection_button")
+                        enabled = hasAnyKey && !isFetchingModels,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("copilot_verify_load_models_button")
                     ) {
-                        if (connectionStatus is CopilotConnectionStatus.Testing) {
+                        if (isFetchingModels) {
                             CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = AmberPrimary)
                             Spacer(Modifier.width(8.dp))
-                            Text("Testing connection…", color = ParchmentPrimary)
+                            Text("Loading available models…", color = ParchmentPrimary)
                         } else {
-                            Text("Test Connection", color = ParchmentPrimary)
+                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = AmberPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (config.hasStoredKey && apiKeyInput.isBlank()) "Refresh Available Models" else "Verify Key & Load Models",
+                                color = ParchmentPrimary
+                            )
                         }
                     }
 
@@ -866,6 +850,72 @@ fun CopilotProviderSettingsDialog(
                         }
                     }
                 }
+
+                if (showModelStep) {
+                    item {
+                        val isLive = modelsToShow.any { it.isLiveFetched }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("SELECT MODEL", style = MaterialTheme.typography.labelSmall, color = UmberMuted)
+                            Text(
+                                text = if (isLive) "Live from ${selectedProvider.label}" else "Recommended defaults",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isLive) SageSuccess else TaupeSecondary
+                            )
+                        }
+                        Spacer(Modifier.padding(top = 6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            modelsToShow.forEach { option ->
+                                val isChosen = selectedModel == option.id
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isChosen) AmberContainer else EspressoCanvas)
+                                        .border(
+                                            1.dp,
+                                            if (isChosen) AmberPrimary else EspressoHairline,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { selectedModel = option.id }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        .testTag("assistant_model_option_${option.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isChosen) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (isChosen) AmberPrimary else UmberMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = option.displayName,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal
+                                            ),
+                                            color = ParchmentPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = option.id,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                            color = UmberMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -873,13 +923,12 @@ fun CopilotProviderSettingsDialog(
                 onClick = {
                     onSave(
                         selectedProvider,
-                        baseUrl,
-                        modelName,
-                        apiKeyInput.takeIf { it.isNotBlank() },
-                        allowLocalHttp
+                        selectedModel,
+                        apiKeyInput.takeIf { it.isNotBlank() }
                     )
                     onDismiss()
                 },
+                enabled = hasAnyKey && selectedModel.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary, contentColor = OnAmber),
                 modifier = Modifier.testTag("copilot_save_settings_button")
             ) {

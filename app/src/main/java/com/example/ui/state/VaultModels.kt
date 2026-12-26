@@ -10,6 +10,7 @@ import com.example.data.parser.TemplateResolver
 import com.example.data.parser.VaultHealthReport
 import com.example.data.repository.SearchResultItem
 import com.example.data.repository.UnlinkedMention
+import com.example.data.storage.AppPreferences
 import com.example.data.storage.SnapshotEntry
 import com.example.data.storage.SyncReport
 import com.example.data.storage.SyncSettings
@@ -24,7 +25,8 @@ enum class WorkspaceDestination {
     HEALTH,
     TRASH,
     COPILOT,
-    SYNC
+    SYNC,
+    SETTINGS
 }
 
 enum class EditorMode {
@@ -64,6 +66,7 @@ data class VaultUiState(
     val lastSavedTime: Long = 0L,
     val vaultPathDisplay: String = "",
     val syncSettings: SyncSettings = SyncSettings(),
+    val appPreferences: AppPreferences = AppPreferences(),
     val isSyncing: Boolean = false,
     val lastSyncReport: SyncReport? = null,
     val graphFilter: GraphFilterState = GraphFilterState(),
@@ -71,6 +74,8 @@ data class VaultUiState(
     val isQuickSwitcherOpen: Boolean = false,
     val quickSwitcherQuery: String = "",
     val quickSwitcherResults: List<SearchResultItem> = emptyList(),
+    val isRightSidebarOpen: Boolean = false,
+    val pendingEditorJumpOffset: Int? = null,
     val healthReport: VaultHealthReport = VaultHealthReport(),
     val trashItems: List<TrashEntry> = emptyList(),
     val templates: List<TemplateItem> = TemplateResolver.builtInTemplates,

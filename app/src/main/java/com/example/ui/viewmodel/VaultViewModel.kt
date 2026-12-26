@@ -21,6 +21,9 @@ import com.example.data.parser.TemplateItem
 import com.example.data.parser.TemplateResolver
 import com.example.data.repository.SnippetRepository
 import com.example.data.repository.VaultRepository
+import com.example.data.storage.AppPreferences
+import com.example.data.storage.AppThemeMode
+import com.example.data.storage.EditorTextScale
 import com.example.data.storage.HistoryManager
 import com.example.data.storage.SafSyncManager
 import com.example.data.storage.SnapshotEntry
@@ -138,29 +141,31 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             refreshVaultHealth()
             _uiState.update { it.copy(isInitialized = true) }
 
-            // Observe notes, tags, and sync preferences continuously
+            // Observe notes, tags, and user/sync preferences continuously
             launch {
                 var lastNotePaths: Set<String> = emptySet()
                 combine(
                     vaultRepo.allNotes,
                     vaultRepo.tagCounts,
                     vaultRepo.allNoteTags,
-                    syncPrefs.settingsFlow
-                ) { notes, tags, noteTags, syncSettings ->
+                    syncPrefs.settingsFlow,
+                    syncPrefs.appPreferencesFlow
+                ) { notes, tags, noteTags, syncSettings, appPrefs ->
                     val tagMap = noteTags.groupBy({ it.noteId }, { it.tag })
                         .mapValues { it.value.toSet() }
-                    Quad(notes, tags, tagMap, syncSettings)
-                }.collect { (notes, tags, tagMap, syncSettings) ->
-                    val notePaths = notes.map { it.relativePath }.toSet()
+                    VaultDataBundle(notes, tags, tagMap, syncSettings, appPrefs)
+                }.collect { bundle ->
+                    val notePaths = bundle.notes.map { it.relativePath }.toSet()
                     _uiState.update { current ->
                         val refreshedActive = current.activeNote?.let { act ->
-                            notes.firstOrNull { it.id == act.id }
+                            bundle.notes.firstOrNull { it.id == act.id }
                         }
                         current.copy(
-                            notes = notes,
-                            tags = tags,
-                            noteTagsMap = tagMap,
-                            syncSettings = syncSettings,
+                            notes = bundle.notes,
+                            tags = bundle.tags,
+                            noteTagsMap = bundle.tagMap,
+                            syncSettings = bundle.syncSettings,
+                            appPreferences = bundle.appPrefs,
                             activeNote = refreshedActive ?: current.activeNote
                         )
                     }
@@ -252,7 +257,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openNote(note: NoteEntity, startMode: EditorMode = EditorMode.PREVIEW) {
+    fun preferredOpenEditorMode(): EditorMode {
+        return if (_uiState.value.appPreferences.defaultEditorMode == "WRITE") {
+            EditorMode.WRITE
+        } else {
+            EditorMode.PREVIEW
+        }
+    }
+
+    fun openNote(note: NoteEntity, startMode: EditorMode? = null) {
+        val resolvedMode = startMode ?: preferredOpenEditorMode()
         viewModelScope.launch {
             flushPendingSaveNow()
             val content = vaultRepo.readNoteContent(note.relativePath)
@@ -267,7 +281,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     activeNote = note,
                     activeNoteContent = content,
                     activeNoteSnapshots = snapshots,
-                    editorMode = startMode,
+                    editorMode = resolvedMode,
                     lastSavedTime = note.modifiedAt
                 )
             }
@@ -275,9 +289,66 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openNoteById(noteId: String, startMode: EditorMode = EditorMode.PREVIEW) {
+    fun openNoteById(noteId: String, startMode: EditorMode? = null) {
         val note = _uiState.value.notes.firstOrNull { it.id == noteId } ?: return
         openNote(note, startMode)
+    }
+
+    fun setRightSidebarOpen(open: Boolean) {
+        if (open) {
+            loadUnlinkedMentions(_uiState.value.activeNote)
+        }
+        _uiState.update { it.copy(isRightSidebarOpen = open) }
+    }
+
+    fun toggleRightSidebar() {
+        setRightSidebarOpen(!_uiState.value.isRightSidebarOpen)
+    }
+
+    fun jumpToNoteHeading(charOffset: Int) {
+        _uiState.update { current ->
+            val nextMode = if (current.editorMode == EditorMode.PREVIEW) EditorMode.WRITE else current.editorMode
+            current.copy(
+                editorMode = nextMode,
+                pendingEditorJumpOffset = charOffset.coerceAtLeast(0)
+            )
+        }
+    }
+
+    fun consumeEditorJumpOffset() {
+        _uiState.update { it.copy(pendingEditorJumpOffset = null) }
+    }
+
+    fun setDefaultEditorMode(mode: EditorMode) {
+        val name = if (mode == EditorMode.WRITE) "WRITE" else "PREVIEW"
+        viewModelScope.launch {
+            syncPrefs.setDefaultEditorMode(name)
+            postMessage("Notes open in ${if (name == "WRITE") "Write" else "Preview"} mode")
+        }
+    }
+
+    fun setEditorTextScale(scale: EditorTextScale) {
+        viewModelScope.launch {
+            syncPrefs.setEditorTextScale(scale)
+        }
+    }
+
+    fun setCompactNoteRows(compact: Boolean) {
+        viewModelScope.launch {
+            syncPrefs.setCompactNoteRows(compact)
+        }
+    }
+
+    fun setSmartListContinuation(enabled: Boolean) {
+        viewModelScope.launch {
+            syncPrefs.setSmartListContinuation(enabled)
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            syncPrefs.setThemeMode(mode)
+        }
     }
 
     fun openOrPromptWikiLink(rawTitle: String) {
@@ -996,21 +1067,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveCopilotConfiguration(
         provider: CopilotProvider,
-        baseUrl: String,
         modelName: String,
-        apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
-    ) = copilotCoordinator.saveConfiguration(provider, baseUrl, modelName, apiKeyInput, allowInsecureLocalHttp)
+        apiKeyInput: String?
+    ) = copilotCoordinator.saveConfiguration(provider, modelName, apiKeyInput)
 
     fun clearCopilotApiKey() = copilotCoordinator.clearApiKey()
 
-    fun testCopilotConnection(
+    fun verifyAndLoadAssistantModels(
         provider: CopilotProvider,
-        baseUrl: String,
-        modelName: String,
         pendingKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
-    ) = copilotCoordinator.testConnection(provider, baseUrl, modelName, pendingKeyInput, allowInsecureLocalHttp)
+        preferredModelName: String?
+    ) = copilotCoordinator.verifyKeyAndLoadModels(provider, pendingKeyInput, preferredModelName)
 
     fun sendCopilotChatPrompt(prompt: String, fromEditorSheet: Boolean) =
         copilotCoordinator.sendChatPrompt(prompt, fromEditorSheet)
@@ -1052,4 +1119,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+private data class VaultDataBundle(
+    val notes: List<NoteEntity>,
+    val tags: List<com.example.data.local.TagCount>,
+    val tagMap: Map<String, Set<String>>,
+    val syncSettings: com.example.data.storage.SyncSettings,
+    val appPrefs: AppPreferences
+)

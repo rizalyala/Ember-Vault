@@ -9,6 +9,7 @@ import com.example.data.local.VaultDatabase
 import com.example.data.parser.MarkdownParser
 import com.example.data.parser.VaultHealthAnalyzer
 import com.example.data.repository.VaultRepository
+import com.example.data.storage.EditorTextScale
 import com.example.data.storage.SyncPreferences
 import com.example.data.storage.TrashManager
 import com.example.data.storage.VaultFileManager
@@ -200,6 +201,27 @@ class SmartVaultTest {
         assertFalse(unlinked.isVaultLocked)
         assertNull(unlinked.folderUri)
         assertNull(unlinked.lockedVaultId)
+    }
+
+    @Test
+    fun `app preferences persist editor defaults and layout density`() = runBlocking {
+        val prefs = SyncPreferences(context)
+        val initial = prefs.appPreferencesFlow.first()
+        assertEquals("PREVIEW", initial.defaultEditorMode)
+        assertEquals(EditorTextScale.COMFORTABLE, initial.editorTextScale)
+        assertFalse(initial.compactNoteRows)
+        assertTrue(initial.smartListContinuation)
+
+        prefs.setDefaultEditorMode("WRITE")
+        prefs.setEditorTextScale(EditorTextScale.LARGE)
+        prefs.setCompactNoteRows(true)
+        prefs.setSmartListContinuation(false)
+
+        val updated = prefs.appPreferencesFlow.first()
+        assertEquals("WRITE", updated.defaultEditorMode)
+        assertEquals(EditorTextScale.LARGE, updated.editorTextScale)
+        assertTrue(updated.compactNoteRows)
+        assertFalse(updated.smartListContinuation)
     }
 
     private fun sampleNote(id: String, relPath: String, title: String, modifiedAt: Long): NoteEntity {

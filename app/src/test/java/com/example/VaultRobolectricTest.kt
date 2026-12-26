@@ -169,9 +169,9 @@ class VaultRobolectricTest {
     @Test
     fun `CssStyleParser applies parchment defaults and parses custom rules`() {
         val defaults = CssStyleParser.resolve(emptyList())
-        assertEquals(Color(0xFFFBF8F3), defaults.bgPrimary)
-        assertEquals(Color(0xFF211B16), defaults.textPrimary)
-        assertEquals(Color(0xFFA84A1A), defaults.accentAmber)
+        assertEquals(Color(0xFFF7F4EE), defaults.bgPrimary)
+        assertEquals(Color(0xFF1F241F), defaults.textPrimary)
+        assertEquals(Color(0xFF2F6349), defaults.accentAmber)
         assertEquals(DmSansFontFamily, defaults.baseFontFamily)
 
         val snippet = CssSnippetEntity(

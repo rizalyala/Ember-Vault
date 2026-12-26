@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import com.example.data.copilot.AssistantModelsResult
 import com.example.data.copilot.CopilotApiClient
 import com.example.data.copilot.CopilotApiResult
 import com.example.data.copilot.CopilotApplyMode
@@ -60,7 +61,20 @@ class CopilotCoordinator(
         scope.launch {
             keyStore.configFlow.collect { config ->
                 uiState.update { state ->
-                    state.copy(copilot = state.copilot.copy(config = config))
+                    val currentModels = state.copilot.availableModels
+                    val refreshedModels = if (currentModels.any { it.id == config.modelName } &&
+                        currentModels.any { it.isLiveFetched }
+                    ) {
+                        currentModels
+                    } else {
+                        config.provider.curatedModels
+                    }
+                    state.copy(
+                        copilot = state.copilot.copy(
+                            config = config,
+                            availableModels = refreshedModels
+                        )
+                    )
                 }
             }
         }
@@ -164,7 +178,7 @@ class CopilotCoordinator(
     fun startNewSession() {
         val newSession = CopilotSession(
             id = UUID.randomUUID().toString(),
-            title = "New Copilot Thread",
+            title = "New Assistant Thread",
             attachedNoteIds = emptyList(),
             messages = emptyList()
         )
@@ -221,18 +235,14 @@ class CopilotCoordinator(
 
     fun saveConfiguration(
         provider: CopilotProvider,
-        baseUrl: String,
         modelName: String,
-        apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        apiKeyInput: String?
     ) {
         scope.launch {
             keyStore.saveConfiguration(
                 provider = provider,
-                baseUrl = baseUrl,
                 modelName = modelName,
-                apiKeyInput = apiKeyInput,
-                allowInsecureLocalHttp = allowInsecureLocalHttp
+                apiKeyInput = apiKeyInput
             )
             uiState.update { state ->
                 state.copy(
@@ -242,7 +252,7 @@ class CopilotCoordinator(
                     )
                 )
             }
-            postMessage("Saved ${provider.label} Copilot settings")
+            postMessage("Saved ${provider.label} Assistant settings")
         }
     }
 
@@ -252,55 +262,78 @@ class CopilotCoordinator(
             uiState.update { state ->
                 state.copy(
                     copilot = state.copilot.copy(
-                        connectionStatus = CopilotConnectionStatus.Idle
+                        connectionStatus = CopilotConnectionStatus.Idle,
+                        availableModels = state.copilot.config.provider.curatedModels
                     )
                 )
             }
-            postMessage("Cleared saved Copilot API key")
+            postMessage("Cleared saved Assistant API key")
         }
     }
 
-    fun testConnection(
+    fun verifyKeyAndLoadModels(
         provider: CopilotProvider,
-        baseUrl: String,
-        modelName: String,
         pendingKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        preferredModelName: String?
     ) {
         generationJob?.cancel()
         generationJob = scope.launch {
             uiState.update { state ->
                 state.copy(
                     copilot = state.copilot.copy(
+                        isFetchingModels = true,
                         connectionStatus = CopilotConnectionStatus.Testing,
                         errorMessage = null
                     )
                 )
             }
-            val savedConfig = keyStore.saveConfiguration(
-                provider = provider,
-                baseUrl = baseUrl,
-                modelName = modelName,
-                apiKeyInput = pendingKeyInput,
-                allowInsecureLocalHttp = allowInsecureLocalHttp
-            )
-            val key = keyStore.readApiKey()
-            when (val res = apiClient.testConnection(savedConfig, key)) {
-                is CopilotApiResult.Success -> {
+
+            val trimmedInput = pendingKeyInput?.trim().orEmpty()
+            val effectiveKey = trimmedInput.ifEmpty { keyStore.readApiKey().orEmpty() }
+            if (effectiveKey.isEmpty()) {
+                uiState.update { state ->
+                    state.copy(
+                        copilot = state.copilot.copy(
+                            isFetchingModels = false,
+                            connectionStatus = CopilotConnectionStatus.Failed("Paste your API key first to load models.")
+                        )
+                    )
+                }
+                return@launch
+            }
+
+            when (val res = apiClient.fetchAvailableModels(provider, effectiveKey)) {
+                is AssistantModelsResult.Success -> {
+                    val chosenModel = preferredModelName?.takeIf { candidate ->
+                        res.models.any { it.id == candidate }
+                    } ?: res.models.firstOrNull()?.id ?: provider.defaultModel
+
+                    keyStore.saveConfiguration(
+                        provider = provider,
+                        modelName = chosenModel,
+                        apiKeyInput = trimmedInput.takeIf { it.isNotEmpty() }
+                    )
+
+                    val summary = if (res.usedFallback) {
+                        "Key saved · ${res.models.size} curated models ready"
+                    } else {
+                        "Verified · ${res.models.size} live models loaded"
+                    }
                     uiState.update { state ->
                         state.copy(
                             copilot = state.copilot.copy(
-                                connectionStatus = CopilotConnectionStatus.Connected(
-                                    "Connected to ${savedConfig.modelName}"
-                                )
+                                isFetchingModels = false,
+                                availableModels = res.models,
+                                connectionStatus = CopilotConnectionStatus.Connected(summary)
                             )
                         )
                     }
                 }
-                is CopilotApiResult.Error -> {
+                is AssistantModelsResult.Error -> {
                     uiState.update { state ->
                         state.copy(
                             copilot = state.copilot.copy(
+                                isFetchingModels = false,
                                 connectionStatus = CopilotConnectionStatus.Failed(res.message)
                             )
                         )
@@ -321,7 +354,6 @@ class CopilotCoordinator(
             val config = stateSnapshot.copilot.config
             val apiKey = keyStore.readApiKey()
 
-            // Strict privacy boundary: send ONLY current (if toggled) and explicitly attached notes
             val contextPairs = collectScopedNotes(stateSnapshot, fromEditorSheet)
             val scopedContext = CopilotPromptBuilder.buildScopedContext(contextPairs)
             val systemInstruction = CopilotPromptBuilder.buildChatSystemInstruction(scopedContext)
@@ -615,7 +647,7 @@ class CopilotCoordinator(
             val newContent = when (mode) {
                 CopilotApplyMode.APPEND -> {
                     val prefix = if (currentContent.isBlank()) "" else currentContent.trimEnd() + "\n\n"
-                    val header = if (draft.action == CopilotNoteAction.SUMMARIZE) "## Copilot Summary\n" else ""
+                    val header = if (draft.action == CopilotNoteAction.SUMMARIZE) "## Assistant Summary\n" else ""
                     "$prefix$header${draft.generatedMarkdown}\n"
                 }
                 CopilotApplyMode.REPLACE -> draft.generatedMarkdown + "\n"
@@ -626,7 +658,7 @@ class CopilotCoordinator(
             }
             postMessage(
                 if (mode == CopilotApplyMode.REPLACE) {
-                    "Replaced note (Pre-Copilot snapshot saved)"
+                    "Replaced note (Pre-Assistant snapshot saved)"
                 } else {
                     "Inserted ${draft.action.label.lowercase()} into \"${activeNote.title}\""
                 }
@@ -686,7 +718,7 @@ class CopilotCoordinator(
                         .firstOrNull { it.isNotBlank() }
                         ?.removePrefix("#")?.trim()
                         ?.take(48)
-                    ?: "Copilot Note"
+                    ?: "Assistant Note"
             )
             val created = vaultRepo.createNote(
                 rawTitle = cleanTitle,
@@ -695,7 +727,7 @@ class CopilotCoordinator(
             )
             historyManager.recordSnapshot(created.id, markdown, SnapshotReason.AUTO, force = true)
             onOpenNote(created, EditorMode.PREVIEW)
-            postMessage("Saved Copilot note \"${created.title}\" to Inbox")
+            postMessage("Saved Assistant note \"${created.title}\" to Inbox")
         }
     }
 
@@ -706,6 +738,7 @@ class CopilotCoordinator(
             state.copy(
                 copilot = state.copilot.copy(
                     isGenerating = false,
+                    isFetchingModels = false,
                     connectionStatus = if (state.copilot.connectionStatus is CopilotConnectionStatus.Testing) {
                         CopilotConnectionStatus.Idle
                     } else state.copilot.connectionStatus
@@ -773,7 +806,7 @@ class CopilotCoordinator(
         val existing = state.copilot.sessions.firstOrNull { it.id == activeId }
         if (existing != null) {
             val updatedTitle = if (existing.messages.isEmpty()) {
-                firstMessage.content.lines().firstOrNull().orEmpty().take(40).ifBlank { "Copilot Thread" }
+                firstMessage.content.lines().firstOrNull().orEmpty().take(40).ifBlank { "Assistant Thread" }
             } else {
                 existing.title
             }
@@ -781,7 +814,7 @@ class CopilotCoordinator(
         }
         return CopilotSession(
             id = UUID.randomUUID().toString(),
-            title = firstMessage.content.lines().firstOrNull().orEmpty().take(40).ifBlank { "Copilot Thread" },
+            title = firstMessage.content.lines().firstOrNull().orEmpty().take(40).ifBlank { "Assistant Thread" },
             attachedNoteIds = state.copilot.hubAttachedNoteIds,
             messages = emptyList()
         )

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,9 +81,11 @@ import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
 import com.example.ui.state.GraphFilterState
 import com.example.ui.state.VaultUiState
+import androidx.compose.ui.graphics.toArgb
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.AmberPrimary
+import com.example.ui.theme.EmberTheme
 import com.example.ui.theme.EspressoCanvas
 import com.example.ui.theme.EspressoCard
 import com.example.ui.theme.EspressoHairline
@@ -133,7 +136,9 @@ fun GraphViewScreen(
     state: VaultUiState,
     allLinks: List<NoteLinkEntity>,
     showMenuButton: Boolean,
+    isRightSidebarOpen: Boolean = false,
     onOpenDrawer: () -> Unit,
+    onToggleRightSidebar: () -> Unit = {},
     onOpenNote: (NoteEntity) -> Unit,
     onCreateUnresolvedNote: (String) -> Unit,
     onUpdateFilter: ((GraphFilterState) -> GraphFilterState) -> Unit,
@@ -344,6 +349,16 @@ fun GraphViewScreen(
                     )
                 }
                 IconButton(
+                    onClick = onToggleRightSidebar,
+                    modifier = Modifier.testTag("graph_toggle_context_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewSidebar,
+                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
+                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary
+                    )
+                }
+                IconButton(
                     onClick = {
                         panOffset = Offset.Zero
                         zoomScale = 1f
@@ -386,7 +401,8 @@ fun GraphViewScreen(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            // Subtle warm espresso radial atmosphere
+            val graphPalette = EmberTheme.palette
+            // Subtle theme-adaptive radial atmosphere
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -451,7 +467,7 @@ fun GraphViewScreen(
 
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFFFFDF9), EspressoCanvas),
+                        colors = listOf(graphPalette.elevated, graphPalette.canvas),
                         center = canvasCenter + panOffset * 0.2f,
                         radius = max(size.width, size.height) * 0.72f
                     )
@@ -471,10 +487,10 @@ fun GraphViewScreen(
                     val isHighlighted = selectedNodeId == null ||
                         edge.sourceId == selectedNodeId || edge.targetId == selectedNodeId
                     val edgeColor = when {
-                        edge.isUnresolved && isHighlighted -> TerracottaError.copy(alpha = 0.55f)
-                        selectedNodeId != null && isHighlighted -> AmberPrimary.copy(alpha = 0.85f)
-                        isHighlighted -> Color(0xFFB5A492).copy(alpha = 0.78f)
-                        else -> Color(0xFFE2D7C7).copy(alpha = 0.55f)
+                        edge.isUnresolved && isHighlighted -> graphPalette.error.copy(alpha = 0.55f)
+                        selectedNodeId != null && isHighlighted -> graphPalette.primary.copy(alpha = 0.85f)
+                        isHighlighted -> graphPalette.graphEdgeHighlight.copy(alpha = 0.72f)
+                        else -> graphPalette.graphEdgeSubtle.copy(alpha = 0.5f)
                     }
                     drawLine(
                         color = edgeColor,
@@ -494,21 +510,21 @@ fun GraphViewScreen(
                     val isSelected = node.id == selectedNodeId
                     val isNeighbor = selectedNeighbors == null || selectedNeighbors.contains(node.id)
                     val baseColor = when {
-                        node.isUnresolved -> TerracottaError
-                        node.folderPath.isEmpty() -> GraphNodeRoot
-                        node.folderPath.startsWith("Guides") -> GraphNodeGuides
-                        node.folderPath.startsWith("Notes") -> GraphNodeNotes
-                        node.folderPath.startsWith("Daily") -> GraphNodeDaily
-                        else -> GraphNodeExtra
+                        node.isUnresolved -> graphPalette.error
+                        node.folderPath.isEmpty() -> graphPalette.graphRoot
+                        node.folderPath.startsWith("Guides") -> graphPalette.graphGuides
+                        node.folderPath.startsWith("Notes") -> graphPalette.graphNotes
+                        node.folderPath.startsWith("Daily") -> graphPalette.graphDaily
+                        else -> graphPalette.graphExtra
                     }
                     val alpha = if (isNeighbor) 1f else 0.24f
 
-                    // Warm radial glow on hubs and selected node
+                    // Soft radial glow on hubs and selected node
                     if (isSelected || (node.degree >= 3 && isNeighbor)) {
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    (if (isSelected) AmberGlow else baseColor).copy(alpha = if (isSelected) 0.45f else 0.22f),
+                                    (if (isSelected) graphPalette.primaryInk else baseColor).copy(alpha = if (isSelected) 0.38f else 0.18f),
                                     Color.Transparent
                                 ),
                                 center = screenPos,
@@ -521,7 +537,7 @@ fun GraphViewScreen(
 
                     if (node.isUnresolved) {
                         drawCircle(
-                            color = EspressoCanvas,
+                            color = graphPalette.canvas,
                             radius = radius,
                             center = screenPos
                         )
@@ -542,7 +558,7 @@ fun GraphViewScreen(
                         )
                         if (isSelected) {
                             drawCircle(
-                                color = ParchmentPrimary,
+                                color = graphPalette.inkPrimary,
                                 radius = radius + 3.5f,
                                 center = screenPos,
                                 style = Stroke(width = 2.2f)
@@ -550,15 +566,11 @@ fun GraphViewScreen(
                         }
                     }
 
-                    // Labels
+                    // Labels (theme-adaptive ink for sharp Light & Dark legibility)
                     if (filter.showLabels && (zoomScale >= 0.62f || isSelected || node.degree >= 2)) {
                         labelPaint.textSize = (if (isSelected) 34f else 28f) * zoomScale.coerceIn(0.7f, 1.15f)
-                        labelPaint.color = android.graphics.Color.argb(
-                            (alpha * 235).toInt().coerceIn(0, 255),
-                            if (node.isUnresolved) 201 else 242,
-                            if (node.isUnresolved) 106 else 234,
-                            if (node.isUnresolved) 91 else 225
-                        )
+                        val labelBase = if (node.isUnresolved) graphPalette.error else graphPalette.inkPrimary
+                        labelPaint.color = labelBase.copy(alpha = (alpha * 0.92f).coerceIn(0f, 1f)).toArgb()
                         val shortLabel = if (node.label.length > 22) node.label.take(20) + "…" else node.label
                         drawContext.canvas.nativeCanvas.drawText(
                             shortLabel,

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -84,7 +84,9 @@ import com.example.ui.theme.UmberMuted
 fun CopilotHubScreen(
     state: VaultUiState,
     showMenuButton: Boolean,
+    isRightSidebarOpen: Boolean = false,
     onOpenDrawer: () -> Unit,
+    onToggleRightSidebar: () -> Unit = {},
     onNewSession: () -> Unit,
     onSelectSession: (String) -> Unit,
     onDeleteSession: (String) -> Unit,
@@ -96,35 +98,31 @@ fun CopilotHubScreen(
     onSaveReplyAsNote: (String) -> Unit,
     onSaveConfiguration: (
         provider: CopilotProvider,
-        baseUrl: String,
         modelName: String,
-        apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        apiKeyInput: String?
     ) -> Unit,
-    onTestConnection: (
+    onVerifyAndLoadModels: (
         provider: CopilotProvider,
-        baseUrl: String,
-        modelName: String,
         apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        preferredModelName: String?
     ) -> Unit,
     onClearKey: () -> Unit,
     onClearError: () -> Unit,
     onCopiedToast: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val copilot = state.copilot
-    val activeSession = remember(copilot.sessions, copilot.activeSessionId) {
-        copilot.sessions.firstOrNull { it.id == copilot.activeSessionId }
+    val assistant = state.copilot
+    val activeSession = remember(assistant.sessions, assistant.activeSessionId) {
+        assistant.sessions.firstOrNull { it.id == assistant.activeSessionId }
     }
     var promptText by remember { mutableStateOf("") }
     var showAttachPicker by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    val attachedContextNotes = remember(copilot.hubAttachedNoteIds, state.notes) {
+    val attachedContextNotes = remember(assistant.hubAttachedNoteIds, state.notes) {
         val byId = state.notes.associateBy { it.id }
-        copilot.hubAttachedNoteIds.mapNotNull { id ->
+        assistant.hubAttachedNoteIds.mapNotNull { id ->
             byId[id]?.let { note ->
                 CopilotContextNote(
                     noteId = note.id,
@@ -154,7 +152,7 @@ fun CopilotHubScreen(
             title = {
                 Column {
                     Text(
-                        text = "Vault Copilot",
+                        text = "Vault Assistant",
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontFamily = PlusJakartaSansFontFamily,
                             fontWeight = FontWeight.Bold
@@ -162,7 +160,7 @@ fun CopilotHubScreen(
                         color = ParchmentPrimary
                     )
                     Text(
-                        text = "${copilot.config.provider.label} · ${copilot.config.modelName}",
+                        text = "${assistant.config.provider.label} · ${assistant.config.modelName}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = TaupeSecondary,
                         maxLines = 1,
@@ -188,7 +186,7 @@ fun CopilotHubScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AddComment,
-                        contentDescription = "New Copilot thread",
+                        contentDescription = "New Assistant thread",
                         tint = AmberPrimary
                     )
                 }
@@ -198,15 +196,25 @@ fun CopilotHubScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Settings,
-                        contentDescription = "Copilot provider and API key settings",
+                        contentDescription = "Assistant API key and model settings",
                         tint = TaupeSecondary
+                    )
+                }
+                IconButton(
+                    onClick = onToggleRightSidebar,
+                    modifier = Modifier.testTag("copilot_hub_toggle_context_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewSidebar,
+                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
+                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary
                     )
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = EspressoCanvas)
         )
 
-        if (copilot.isGenerating) {
+        if (assistant.isGenerating) {
             LinearProgressIndicator(
                 color = AmberPrimary,
                 trackColor = EspressoCard,
@@ -216,8 +224,7 @@ fun CopilotHubScreen(
             )
         }
 
-        // Saved Threads Selector Strip
-        if (copilot.sessions.isNotEmpty()) {
+        if (assistant.sessions.isNotEmpty()) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -227,8 +234,8 @@ fun CopilotHubScreen(
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                copilot.sessions.forEach { session ->
-                    val selected = session.id == copilot.activeSessionId
+                assistant.sessions.forEach { session ->
+                    val selected = session.id == assistant.activeSessionId
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -285,15 +292,14 @@ fun CopilotHubScreen(
             ) {
                 Spacer(Modifier.height(10.dp))
 
-                if (!copilot.config.isReadyToRun) {
+                if (!assistant.config.isReadyToRun) {
                     CopilotSetupBanner(
-                        config = copilot.config,
                         onOpenSettings = { showSettingsDialog = true },
                         modifier = Modifier.padding(bottom = 10.dp)
                     )
                 }
 
-                copilot.errorMessage?.let { err ->
+                assistant.errorMessage?.let { err ->
                     CopilotErrorCard(
                         message = err,
                         onOpenSettings = { showSettingsDialog = true },
@@ -332,7 +338,7 @@ fun CopilotHubScreen(
                                 modifier = Modifier.size(34.dp)
                             )
                             Text(
-                                text = "Private, Context-Scoped Copilot",
+                                text = "Private, Context-Scoped Assistant",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontFamily = PlusJakartaSansFontFamily,
                                     fontWeight = FontWeight.Bold
@@ -366,14 +372,13 @@ fun CopilotHubScreen(
                     }
                 }
 
-                // Bottom Composer (above floating pill bar clearance: 88.dp)
                 CopilotComposerBar(
                     promptText = promptText,
                     onPromptChange = { promptText = it },
-                    isGenerating = copilot.isGenerating,
-                    enabled = copilot.config.isReadyToRun,
+                    isGenerating = assistant.isGenerating,
+                    enabled = assistant.config.isReadyToRun,
                     placeholder = if (attachedContextNotes.isEmpty()) {
-                        "Ask Copilot (or attach notes above)…"
+                        "Ask Assistant (or attach notes above)…"
                     } else {
                         "Ask across ${attachedContextNotes.size} attached note(s)…"
                     },
@@ -392,7 +397,7 @@ fun CopilotHubScreen(
     if (showAttachPicker) {
         CopilotContextPickerDialog(
             allNotes = state.notes,
-            selectedNoteIds = copilot.hubAttachedNoteIds,
+            selectedNoteIds = assistant.hubAttachedNoteIds,
             onConfirmSelection = onSetAttachedNotes,
             onDismiss = { showAttachPicker = false }
         )
@@ -400,10 +405,12 @@ fun CopilotHubScreen(
 
     if (showSettingsDialog) {
         CopilotProviderSettingsDialog(
-            config = copilot.config,
-            connectionStatus = copilot.connectionStatus,
+            config = assistant.config,
+            availableModels = assistant.availableModels,
+            isFetchingModels = assistant.isFetchingModels,
+            connectionStatus = assistant.connectionStatus,
             onSave = onSaveConfiguration,
-            onTestConnection = onTestConnection,
+            onVerifyAndLoadModels = onVerifyAndLoadModels,
             onClearKey = onClearKey,
             onDismiss = { showSettingsDialog = false }
         )

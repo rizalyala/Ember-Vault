@@ -103,14 +103,14 @@ object CopilotPromptBuilder {
     fun buildChatSystemInstruction(contextPayload: ScopedContextPayload): String {
         return if (contextPayload.includedTitles.isEmpty()) {
             """
-            You are EmberVault Copilot, a concise Markdown research and writing assistant.
+            You are EmberVault Assistant, a concise Markdown research and writing assistant.
             The user has NOT attached any vault notes to this request.
             Answer clearly in clean Markdown. Do not invent or pretend to know private notes that were not provided.
             """.trimIndent()
         } else {
             val titleList = contextPayload.includedTitles.joinToString(", ") { "[[$it]]" }
             """
-            You are EmberVault Copilot, a concise Markdown writing and knowledge assistant.
+            You are EmberVault Assistant, a concise Markdown writing and knowledge assistant.
             Answer using ONLY the explicitly attached notes below ($titleList).
             When referencing facts from an attached note, cite it inline using [[Note Title]] wikilink syntax.
             If the attached notes do not contain enough information, say so clearly instead of guessing.
@@ -138,7 +138,7 @@ object CopilotPromptBuilder {
         noteContent: String
     ): Pair<String, String> {
         val system = """
-            You are EmberVault Copilot, an editorial Markdown assistant.
+            You are EmberVault Assistant, an editorial Markdown assistant.
             Return clean, well-structured Markdown ready to paste into a note.
             Do NOT wrap the entire response in ```markdown code fences.
             Preserve any existing [[wikilinks]] and #tags where appropriate.

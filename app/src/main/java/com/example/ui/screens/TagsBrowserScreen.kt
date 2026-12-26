@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +47,7 @@ import com.example.R
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGlow
+import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.EspressoCanvas
 import com.example.ui.theme.EspressoHairline
@@ -59,7 +61,9 @@ import com.example.ui.theme.UmberMuted
 fun TagsBrowserScreen(
     state: VaultUiState,
     showMenuButton: Boolean,
+    isRightSidebarOpen: Boolean = false,
     onOpenDrawer: () -> Unit,
+    onToggleRightSidebar: () -> Unit = {},
     onSelectTag: (String) -> Unit,
     onOpenQuickSwitcher: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -100,6 +104,16 @@ fun TagsBrowserScreen(
                         imageVector = Icons.Filled.Search,
                         contentDescription = "Quick switcher",
                         tint = ParchmentPrimary
+                    )
+                }
+                IconButton(
+                    onClick = onToggleRightSidebar,
+                    modifier = Modifier.testTag("tags_toggle_context_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewSidebar,
+                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
+                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary
                     )
                 }
             },

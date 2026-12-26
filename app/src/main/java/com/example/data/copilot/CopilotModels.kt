@@ -7,43 +7,71 @@ enum class CopilotProtocol {
     OPENAI_COMPATIBLE
 }
 
+data class AssistantModelOption(
+    val id: String,
+    val displayName: String,
+    val isLiveFetched: Boolean = false
+)
+
 enum class CopilotProvider(
     val label: String,
     val defaultBaseUrl: String,
     val defaultModel: String,
     val protocol: CopilotProtocol,
     val keyHint: String,
-    val supportsBlankKey: Boolean = false
+    val curatedModels: List<AssistantModelOption>
 ) {
     GEMINI(
         label = "Google Gemini",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
         defaultModel = "gemini-2.5-flash",
         protocol = CopilotProtocol.GEMINI,
-        keyHint = "AIza…"
+        keyHint = "AIza…",
+        curatedModels = listOf(
+            AssistantModelOption("gemini-2.5-flash", "Gemini 2.5 Flash"),
+            AssistantModelOption("gemini-2.5-pro", "Gemini 2.5 Pro"),
+            AssistantModelOption("gemini-2.0-flash", "Gemini 2.0 Flash")
+        )
     ),
     OPENAI(
         label = "OpenAI",
         defaultBaseUrl = "https://api.openai.com/v1",
         defaultModel = "gpt-4o-mini",
         protocol = CopilotProtocol.OPENAI_COMPATIBLE,
-        keyHint = "sk-…"
+        keyHint = "sk-…",
+        curatedModels = listOf(
+            AssistantModelOption("gpt-4o-mini", "GPT-4o mini"),
+            AssistantModelOption("gpt-4o", "GPT-4o"),
+            AssistantModelOption("gpt-4.1-mini", "GPT-4.1 mini"),
+            AssistantModelOption("o4-mini", "o4-mini")
+        )
     ),
     OPENROUTER(
         label = "OpenRouter",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
         defaultModel = "anthropic/claude-3.5-sonnet",
         protocol = CopilotProtocol.OPENAI_COMPATIBLE,
-        keyHint = "sk-or-…"
-    ),
-    CUSTOM(
-        label = "Custom / Local",
-        defaultBaseUrl = "http://10.0.2.2:11434/v1",
-        defaultModel = "llama3.2",
-        protocol = CopilotProtocol.OPENAI_COMPATIBLE,
-        keyHint = "API key (optional for local Ollama)",
-        supportsBlankKey = true
-    )
+        keyHint = "sk-or-…",
+        curatedModels = listOf(
+            AssistantModelOption("anthropic/claude-3.5-sonnet", "Claude 3.5 Sonnet"),
+            AssistantModelOption("openai/gpt-4o-mini", "GPT-4o mini"),
+            AssistantModelOption("google/gemini-2.5-flash", "Gemini 2.5 Flash"),
+            AssistantModelOption("meta-llama/llama-3.3-70b-instruct", "Llama 3.3 70B")
+        )
+    );
+
+    companion object {
+        fun detectFromApiKey(rawKey: String): CopilotProvider? {
+            val trimmed = rawKey.trim()
+            if (trimmed.isEmpty()) return null
+            return when {
+                trimmed.startsWith("AIza") -> GEMINI
+                trimmed.startsWith("sk-or-") -> OPENROUTER
+                trimmed.startsWith("sk-") -> OPENAI
+                else -> null
+            }
+        }
+    }
 }
 
 enum class CopilotNoteAction(val label: String, val subtitle: String) {
@@ -64,13 +92,14 @@ enum class CopilotApplyMode {
 
 data class CopilotConfig(
     val provider: CopilotProvider = CopilotProvider.GEMINI,
-    val baseUrl: String = CopilotProvider.GEMINI.defaultBaseUrl,
     val modelName: String = CopilotProvider.GEMINI.defaultModel,
-    val hasStoredKey: Boolean = false,
-    val allowInsecureLocalHttp: Boolean = false
+    val hasStoredKey: Boolean = false
 ) {
+    val baseUrl: String
+        get() = provider.defaultBaseUrl
+
     val isReadyToRun: Boolean
-        get() = baseUrl.isNotBlank() && modelName.isNotBlank() && (hasStoredKey || provider.supportsBlankKey)
+        get() = modelName.isNotBlank() && hasStoredKey
 }
 
 data class CopilotContextNote(
@@ -90,7 +119,7 @@ data class CopilotMessage(
 
 data class CopilotSession(
     val id: String = UUID.randomUUID().toString(),
-    val title: String = "New Copilot Thread",
+    val title: String = "New Assistant Thread",
     val attachedNoteIds: List<String> = emptyList(),
     val messages: List<CopilotMessage> = emptyList(),
     val updatedAt: Long = System.currentTimeMillis()
@@ -130,6 +159,8 @@ sealed class CopilotConnectionStatus {
 
 data class CopilotUiState(
     val config: CopilotConfig = CopilotConfig(),
+    val availableModels: List<AssistantModelOption> = CopilotProvider.GEMINI.curatedModels,
+    val isFetchingModels: Boolean = false,
     val sessions: List<CopilotSession> = emptyList(),
     val activeSessionId: String? = null,
     val hubAttachedNoteIds: List<String> = emptyList(),

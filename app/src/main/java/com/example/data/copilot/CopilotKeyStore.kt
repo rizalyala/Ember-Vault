@@ -24,18 +24,13 @@ class CopilotKeyStore(context: Context) {
 
     suspend fun saveConfiguration(
         provider: CopilotProvider,
-        baseUrl: String,
         modelName: String,
-        apiKeyInput: String?,
-        allowInsecureLocalHttp: Boolean
+        apiKeyInput: String?
     ): CopilotConfig = withContext(Dispatchers.IO) {
-        val cleanBase = baseUrl.trim().trimEnd('/').ifEmpty { provider.defaultBaseUrl }
         val cleanModel = modelName.trim().ifEmpty { provider.defaultModel }
         val editor = prefs.edit()
             .putString(KEY_PROVIDER, provider.name)
-            .putString(KEY_BASE_URL, cleanBase)
             .putString(KEY_MODEL_NAME, cleanModel)
-            .putBoolean(KEY_ALLOW_LOCAL_HTTP, allowInsecureLocalHttp || provider == CopilotProvider.CUSTOM)
 
         val trimmedKey = apiKeyInput?.trim()
         if (trimmedKey != null) {
@@ -83,17 +78,13 @@ class CopilotKeyStore(context: Context) {
         val provider = runCatching {
             CopilotProvider.valueOf(providerName ?: CopilotProvider.GEMINI.name)
         }.getOrDefault(CopilotProvider.GEMINI)
-        val baseUrl = prefs.getString(KEY_BASE_URL, provider.defaultBaseUrl) ?: provider.defaultBaseUrl
         val modelName = prefs.getString(KEY_MODEL_NAME, provider.defaultModel) ?: provider.defaultModel
-        val allowLocal = prefs.getBoolean(KEY_ALLOW_LOCAL_HTTP, provider == CopilotProvider.CUSTOM)
         val hasKey = !prefs.getString(KEY_ENCRYPTED_API_KEY, null).isNullOrBlank() ||
             !prefs.getString(KEY_FALLBACK_OBFUSCATED, null).isNullOrBlank()
         return CopilotConfig(
             provider = provider,
-            baseUrl = baseUrl,
             modelName = modelName,
-            hasStoredKey = hasKey,
-            allowInsecureLocalHttp = allowLocal
+            hasStoredKey = hasKey
         )
     }
 
@@ -104,7 +95,6 @@ class CopilotKeyStore(context: Context) {
             editor.putString(KEY_KEY_IV, keystoreSealed.second)
             editor.remove(KEY_FALLBACK_OBFUSCATED)
         } else {
-            // Fallback strictly for JVM/Robolectric test environments lacking AndroidKeyStore
             editor.putString(KEY_FALLBACK_OBFUSCATED, encodeFallback(plainKey))
             editor.remove(KEY_ENCRYPTED_API_KEY)
             editor.remove(KEY_KEY_IV)
@@ -170,9 +160,7 @@ class CopilotKeyStore(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
         private const val KEY_PROVIDER = "provider"
-        private const val KEY_BASE_URL = "base_url"
         private const val KEY_MODEL_NAME = "model_name"
-        private const val KEY_ALLOW_LOCAL_HTTP = "allow_local_http"
         private const val KEY_ENCRYPTED_API_KEY = "encrypted_api_key"
         private const val KEY_KEY_IV = "encrypted_api_key_iv"
         private const val KEY_FALLBACK_OBFUSCATED = "fallback_api_key"
