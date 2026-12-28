@@ -72,10 +72,8 @@ import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.CopperContainer
 import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.EspressoCanvas
-import com.example.ui.theme.EspressoElevated
 import com.example.ui.theme.EspressoHairline
 import com.example.ui.theme.EspressoSidebar
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.OnAmber
 import com.example.ui.theme.ParchmentPrimary
 import com.example.ui.theme.PlusJakartaSansFontFamily

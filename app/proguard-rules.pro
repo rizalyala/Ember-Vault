@@ -17,3 +17,12 @@
 # Preserve Compose metadata & Kotlin coroutines internals
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlinx.coroutines.internal.**
+
+# OkHttp optional platform annotations/conscrypt
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+

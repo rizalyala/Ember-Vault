@@ -52,7 +52,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -407,6 +406,134 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun moveNoteToFolder(note: NoteEntity, targetFolderPath: String) {
+        viewModelScope.launch {
+            if (_uiState.value.activeNote?.id == note.id) {
+                flushPendingSaveNow()
+            }
+            val currentNote = if (_uiState.value.activeNote?.id == note.id) {
+                _uiState.value.activeNote ?: note
+            } else note
+            val cleanTarget = targetFolderPath.replace('\\', '/')
+                .split('/')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != "." && it != ".." }
+                .joinToString("/")
+            if (cleanTarget == currentNote.folderPath) return@launch
+
+            val updated = vaultRepo.moveNoteToFolder(currentNote, cleanTarget)
+            if (updated.relativePath == currentNote.relativePath) {
+                postMessage("Could not move \"${currentNote.title}\"")
+                return@launch
+            }
+            _uiState.update { current ->
+                current.copy(
+                    activeNote = if (current.activeNote?.id == updated.id) updated else current.activeNote
+                )
+            }
+            refreshFolders()
+            refreshVaultHealth()
+            scheduleAutoSyncAfterEdit()
+            val destinationLabel = if (cleanTarget.isEmpty()) "root" else cleanTarget.substringAfterLast('/')
+            postMessage("Moved \"${updated.title}\" to $destinationLabel")
+        }
+    }
+
+    fun renameFolder(oldFolderPath: String, newRawName: String) {
+        viewModelScope.launch {
+            val active = _uiState.value.activeNote
+            if (active != null && (active.folderPath == oldFolderPath || active.folderPath.startsWith("$oldFolderPath/"))) {
+                flushPendingSaveNow()
+            }
+            val result = vaultRepo.renameFolder(oldFolderPath, newRawName)
+            if (result == null) {
+                postMessage("Folder name invalid or already exists")
+                return@launch
+            }
+            if (result.oldFolderPath == result.newFolderPath) return@launch
+
+            val updatedById = result.updatedNotes.associateBy { it.id }
+            _uiState.update { current ->
+                val updatedActive = current.activeNote?.let { updatedById[it.id] ?: it }
+                val updatedFilter = current.activeFolderFilter?.let { filter ->
+                    when {
+                        filter == result.oldFolderPath -> result.newFolderPath
+                        filter.startsWith("${result.oldFolderPath}/") ->
+                            result.newFolderPath + filter.removePrefix(result.oldFolderPath)
+                        else -> filter
+                    }
+                }
+                current.copy(
+                    activeNote = updatedActive,
+                    activeFolderFilter = updatedFilter
+                )
+            }
+            refreshFolders()
+            refreshVaultHealth()
+            scheduleAutoSyncAfterEdit()
+            postMessage("Renamed folder to \"${result.newFolderPath.substringAfterLast('/')}\"")
+        }
+    }
+
+    fun deleteFolder(folderPath: String, moveNotesToTrash: Boolean) {
+        viewModelScope.launch {
+            val active = _uiState.value.activeNote
+            if (active != null && (active.folderPath == folderPath || active.folderPath.startsWith("$folderPath/"))) {
+                if (moveNotesToTrash) {
+                    saveJob?.cancel()
+                } else {
+                    flushPendingSaveNow()
+                }
+            }
+            val result = vaultRepo.deleteFolder(
+                folderPath = folderPath,
+                moveNotesToTrash = moveNotesToTrash,
+                trashManager = trashManager
+            )
+            val keptById = result.keptInRoot.associateBy { it.id }
+            _uiState.update { current ->
+                val currentActive = current.activeNote
+                val activeWasDeleted = currentActive != null &&
+                    moveNotesToTrash &&
+                    result.affectedNoteIds.contains(currentActive.id)
+                val updatedActive = when {
+                    activeWasDeleted -> null
+                    currentActive != null && keptById.containsKey(currentActive.id) -> keptById[currentActive.id]
+                    else -> currentActive
+                }
+                val updatedFilter = current.activeFolderFilter?.let { filter ->
+                    if (filter == result.deletedFolderPath || filter.startsWith("${result.deletedFolderPath}/")) {
+                        null
+                    } else filter
+                }
+                current.copy(
+                    activeNote = updatedActive,
+                    activeNoteContent = if (activeWasDeleted) "" else current.activeNoteContent,
+                    destination = if (activeWasDeleted) WorkspaceDestination.NOTES else current.destination,
+                    activeFolderFilter = updatedFilter
+                )
+            }
+            refreshFolders()
+            refreshTrash()
+            refreshVaultHealth()
+            scheduleAutoSyncAfterEdit()
+
+            val displayName = result.deletedFolderPath.substringAfterLast('/')
+            val message = when {
+                moveNotesToTrash && result.movedToTrash.isNotEmpty() -> {
+                    val count = result.movedToTrash.size
+                    "Deleted \"$displayName\" · $count note${if (count == 1) "" else "s"} moved to Trash"
+                }
+                !moveNotesToTrash && result.keptInRoot.isNotEmpty() -> {
+                    val count = result.keptInRoot.size
+                    "Deleted \"$displayName\" · $count note${if (count == 1) "" else "s"} kept in root"
+                }
+                else -> "Deleted folder \"$displayName\""
+            }
+            postMessage(message)
+        }
+    }
+
     fun setEditorMode(mode: EditorMode) {
         if (mode == EditorMode.PREVIEW) {
             flushPendingSave()
@@ -585,11 +712,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    fun undoLastTrash() {
-        val entry = _uiState.value.snackbarUndoTrashEntry ?: return
-        restoreTrashEntry(entry)
     }
 
     fun cleanDuplicateGroup(keepId: String, groupNotes: List<NoteEntity>) {
@@ -786,10 +908,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 else "Vault unlinked — local notes kept"
             )
         }
-    }
-
-    fun disconnectSyncFolder() {
-        unlinkVault(clearLocalNotes = false)
     }
 
     fun setSyncMode(mode: SyncMode) {

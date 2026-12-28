@@ -11,7 +11,6 @@ import com.example.data.parser.TemplateItem
 import com.example.data.parser.TemplateResolver
 import com.example.data.parser.VaultHealthAnalyzer
 import com.example.data.parser.VaultHealthReport
-import com.example.data.storage.StarterContent
 import com.example.data.storage.TrashEntry
 import com.example.data.storage.TrashManager
 import com.example.data.storage.VaultFileManager
@@ -130,6 +129,148 @@ class VaultRepository(
 
     suspend fun createFolder(folderPath: String): Boolean = withContext(Dispatchers.IO) {
         fileManager.ensureFolder(folderPath)
+    }
+
+    suspend fun moveNoteToFolder(note: NoteEntity, targetFolderPath: String): NoteEntity =
+        withContext(Dispatchers.IO) {
+            val cleanTarget = fileManager.normalizeRelativePath(targetFolderPath)
+            if (cleanTarget == note.folderPath) return@withContext note
+
+            if (cleanTarget.isNotEmpty()) {
+                fileManager.ensureFolder(cleanTarget)
+            }
+
+            var uniqueTitle = note.title
+            var counter = 2
+            while (fileManager.exists(buildRelativePath(cleanTarget, uniqueTitle))) {
+                uniqueTitle = "${note.title} $counter"
+                counter++
+            }
+
+            val newRelPath = buildRelativePath(cleanTarget, uniqueTitle)
+            val moved = fileManager.renameNote(note.relativePath, newRelPath)
+            if (!moved) return@withContext note
+
+            val content = fileManager.readNote(newRelPath)
+            val updated = indexSingleNote(
+                id = note.id,
+                relativePath = newRelPath,
+                title = uniqueTitle,
+                folderPath = cleanTarget,
+                content = content,
+                modifiedAt = note.modifiedAt,
+                isPinned = note.isPinned
+            )
+            if (updated.normalizedTitle != note.normalizedTitle) {
+                dao.resolveLinksForTitle(note.normalizedTitle, null)
+                dao.resolveLinksForTitle(updated.normalizedTitle, updated.id)
+            }
+            updated
+        }
+
+    data class FolderRenameResult(
+        val oldFolderPath: String,
+        val newFolderPath: String,
+        val updatedNotes: List<NoteEntity>
+    )
+
+    suspend fun renameFolder(oldFolderPath: String, newRawName: String): FolderRenameResult? =
+        withContext(Dispatchers.IO) {
+            val cleanOld = fileManager.normalizeRelativePath(oldFolderPath)
+            if (cleanOld.isEmpty()) return@withContext null
+
+            val sanitizedLeaf = newRawName
+                .trim()
+                .replace(Regex("""[\\/:*?"<>|]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .trim('.')
+            if (sanitizedLeaf.isEmpty()) return@withContext null
+
+            val parent = cleanOld.substringBeforeLast('/', "")
+            val cleanNew = if (parent.isEmpty()) sanitizedLeaf else "$parent/$sanitizedLeaf"
+            if (cleanNew == cleanOld) return@withContext FolderRenameResult(cleanOld, cleanNew, emptyList())
+
+            val allNotes = dao.getAllNotes()
+            val affectedNotes = allNotes.filter {
+                it.folderPath == cleanOld || it.folderPath.startsWith("$cleanOld/")
+            }
+            val targetHasNotes = allNotes.any {
+                it.folderPath == cleanNew || it.folderPath.startsWith("$cleanNew/")
+            }
+            if (fileManager.exists(cleanNew) || targetHasNotes) {
+                return@withContext null
+            }
+
+            val dirRenamed = fileManager.renameFolder(cleanOld, cleanNew)
+            val updatedNotes = mutableListOf<NoteEntity>()
+
+            for (note in affectedNotes) {
+                val suffix = note.folderPath.removePrefix(cleanOld)
+                val newFolder = cleanNew + suffix
+                val newRelPath = buildRelativePath(newFolder, note.title)
+                if (!dirRenamed) {
+                    fileManager.ensureFolder(newFolder)
+                    fileManager.renameNote(note.relativePath, newRelPath)
+                }
+                val content = fileManager.readNote(newRelPath)
+                val updated = indexSingleNote(
+                    id = note.id,
+                    relativePath = newRelPath,
+                    title = note.title,
+                    folderPath = newFolder,
+                    content = content,
+                    modifiedAt = note.modifiedAt,
+                    isPinned = note.isPinned
+                )
+                updatedNotes.add(updated)
+            }
+
+            if (!dirRenamed) {
+                fileManager.deleteFolder(cleanOld)
+            }
+
+            FolderRenameResult(cleanOld, cleanNew, updatedNotes)
+        }
+
+    data class FolderDeleteResult(
+        val deletedFolderPath: String,
+        val affectedNoteIds: Set<String>,
+        val movedToTrash: List<TrashEntry>,
+        val keptInRoot: List<NoteEntity>
+    )
+
+    suspend fun deleteFolder(
+        folderPath: String,
+        moveNotesToTrash: Boolean,
+        trashManager: TrashManager
+    ): FolderDeleteResult = withContext(Dispatchers.IO) {
+        val clean = fileManager.normalizeRelativePath(folderPath)
+        if (clean.isEmpty()) {
+            return@withContext FolderDeleteResult(clean, emptySet(), emptyList(), emptyList())
+        }
+        val affected = dao.getAllNotes().filter {
+            it.folderPath == clean || it.folderPath.startsWith("$clean/")
+        }
+        val affectedIds = affected.map { it.id }.toSet()
+
+        val trashed: List<TrashEntry>
+        val kept: List<NoteEntity>
+        if (moveNotesToTrash) {
+            trashed = moveNotesToTrash(affected, trashManager)
+            kept = emptyList()
+        } else {
+            trashed = emptyList()
+            kept = affected.map { note -> moveNoteToFolder(note, "") }
+        }
+
+        fileManager.deleteFolder(clean)
+        FolderDeleteResult(
+            deletedFolderPath = clean,
+            affectedNoteIds = affectedIds,
+            movedToTrash = trashed,
+            keptInRoot = kept
+        )
     }
 
     suspend fun createNote(

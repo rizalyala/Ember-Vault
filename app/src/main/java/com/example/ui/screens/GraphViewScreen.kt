@@ -10,7 +10,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -83,15 +82,12 @@ import com.example.ui.state.GraphFilterState
 import com.example.ui.state.VaultUiState
 import androidx.compose.ui.graphics.toArgb
 import com.example.ui.theme.AmberContainer
-import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.EmberTheme
 import com.example.ui.theme.EspressoCanvas
 import com.example.ui.theme.EspressoCard
 import com.example.ui.theme.EspressoHairline
 import com.example.ui.theme.EspressoSidebar
-import com.example.ui.theme.GraphNodeDaily
-import com.example.ui.theme.GraphNodeExtra
 import com.example.ui.theme.GraphNodeGuides
 import com.example.ui.theme.GraphNodeNotes
 import com.example.ui.theme.GraphNodeRoot

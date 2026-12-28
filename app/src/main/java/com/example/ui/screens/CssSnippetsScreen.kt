@@ -81,7 +81,6 @@ import com.example.ui.components.MarkdownPreviewWebView
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.EspressoCanvas
 import com.example.ui.theme.EspressoCard
 import com.example.ui.theme.EspressoHairline

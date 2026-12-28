@@ -193,10 +193,6 @@ val SageSuccess: Color
     @Composable @ReadOnlyComposable get() = LocalEmberPalette.current.success
 val SageContainer: Color
     @Composable @ReadOnlyComposable get() = LocalEmberPalette.current.successContainer
-val OchreWarning: Color
-    @Composable @ReadOnlyComposable get() = LocalEmberPalette.current.warning
-val OchreContainer: Color
-    @Composable @ReadOnlyComposable get() = LocalEmberPalette.current.warningContainer
 
 val GraphNodeRoot: Color
     @Composable @ReadOnlyComposable get() = LocalEmberPalette.current.graphRoot

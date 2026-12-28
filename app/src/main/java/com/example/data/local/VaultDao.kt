@@ -34,9 +34,6 @@ interface VaultDao {
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun deleteNoteById(id: String)
 
-    @Query("DELETE FROM notes WHERE relativePath = :relativePath")
-    suspend fun deleteNoteByRelativePath(relativePath: String)
-
     @Query("UPDATE notes SET isPinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: String, pinned: Boolean)
 

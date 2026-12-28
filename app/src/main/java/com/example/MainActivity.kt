@@ -53,9 +53,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.NoteEntity
 import com.example.ui.components.BacklinksBottomSheet
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.CopilotBottomSheet
+import com.example.ui.components.DeleteFolderChoiceDialog
+import com.example.ui.components.MoveNoteToFolderDialog
 import com.example.ui.components.NestedFloatingActionButton
 import com.example.ui.components.QuickCaptureSheet
 import com.example.ui.components.QuickSwitcherDialog
@@ -130,9 +133,14 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showNewNoteDialog by remember { mutableStateOf(false) }
+    var newNoteTargetFolder by remember { mutableStateOf<String?>(null) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var renameFolderTarget by remember { mutableStateOf<String?>(null) }
+    var deleteFolderTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var moveNoteTarget by remember { mutableStateOf<NoteEntity?>(null) }
+    var deleteNoteTarget by remember { mutableStateOf<NoteEntity?>(null) }
     var showBacklinksSheet by remember { mutableStateOf(false) }
     var isNestedFabExpanded by remember { mutableStateOf(false) }
 
@@ -239,7 +247,32 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                 },
                 onRequestNewNote = {
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    newNoteTargetFolder = null
                     showNewNoteDialog = true
+                },
+                onMoveNoteToFolder = { note, targetFolder ->
+                    viewModel.moveNoteToFolder(note, targetFolder)
+                },
+                onRequestNewNoteInFolder = { folder ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    newNoteTargetFolder = folder
+                    showNewNoteDialog = true
+                },
+                onRequestRenameFolder = { folder ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    renameFolderTarget = folder
+                },
+                onRequestDeleteFolder = { folder, noteCount ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    deleteFolderTarget = folder to noteCount
+                },
+                onRequestMoveNoteDialog = { note ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    moveNoteTarget = note
+                },
+                onRequestDeleteNote = { note ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    deleteNoteTarget = note
                 }
             )
         }
@@ -628,19 +661,24 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             title = "New Markdown Note",
             label = "Note Title",
             secondaryLabel = "Folder (optional)",
-            secondaryInitialValue = state.activeFolderFilter.orEmpty(),
+            secondaryInitialValue = newNoteTargetFolder ?: state.activeFolderFilter.orEmpty(),
             confirmText = "Create",
             supportingNote = "Saved directly as a plain .md file inside your local vault.",
             templates = state.templates,
             onConfirmWithTemplate = { title, folder, template ->
                 showNewNoteDialog = false
+                newNoteTargetFolder = null
                 viewModel.createNote(title = title, folderPath = folder, template = template)
             },
             onConfirm = { title, folder ->
                 showNewNoteDialog = false
+                newNoteTargetFolder = null
                 viewModel.createNote(title, folder)
             },
-            onDismiss = { showNewNoteDialog = false }
+            onDismiss = {
+                showNewNoteDialog = false
+                newNoteTargetFolder = null
+            }
         )
     }
 
@@ -687,6 +725,82 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                 viewModel.deleteActiveNote()
             },
             onDismiss = { showDeleteDialog = false }
+        )
+    }
+
+    // Rename Folder Dialog (from sidebar hold menu)
+    renameFolderTarget?.let { folderPath ->
+        TextPromptDialog(
+            title = "Rename Folder",
+            label = "Folder Name",
+            initialValue = folderPath.substringAfterLast('/'),
+            confirmText = "Rename",
+            supportingNote = "Notes inside this folder (and its subfolders) will update automatically.",
+            onConfirm = { newName, _ ->
+                renameFolderTarget = null
+                viewModel.renameFolder(folderPath, newName)
+            },
+            onDismiss = { renameFolderTarget = null }
+        )
+    }
+
+    // Delete Folder Dialog (from sidebar hold menu)
+    deleteFolderTarget?.let { (folderPath, noteCount) ->
+        if (noteCount <= 0) {
+            ConfirmActionDialog(
+                title = "Delete folder?",
+                message = "Delete the empty folder \"$folderPath\"?",
+                confirmText = "Delete Folder",
+                isDestructive = true,
+                onConfirm = {
+                    deleteFolderTarget = null
+                    viewModel.deleteFolder(folderPath, moveNotesToTrash = false)
+                },
+                onDismiss = { deleteFolderTarget = null }
+            )
+        } else {
+            DeleteFolderChoiceDialog(
+                folderPath = folderPath,
+                noteCount = noteCount,
+                onMoveNotesToTrash = {
+                    deleteFolderTarget = null
+                    viewModel.deleteFolder(folderPath, moveNotesToTrash = true)
+                },
+                onKeepNotesInRoot = {
+                    deleteFolderTarget = null
+                    viewModel.deleteFolder(folderPath, moveNotesToTrash = false)
+                },
+                onDismiss = { deleteFolderTarget = null }
+            )
+        }
+    }
+
+    // Move Note to Folder Dialog (from sidebar hold menu)
+    moveNoteTarget?.let { targetNote ->
+        MoveNoteToFolderDialog(
+            noteTitle = targetNote.title,
+            currentFolderPath = targetNote.folderPath,
+            folders = state.folders,
+            onSelectFolder = { destination ->
+                moveNoteTarget = null
+                viewModel.moveNoteToFolder(targetNote, destination)
+            },
+            onDismiss = { moveNoteTarget = null }
+        )
+    }
+
+    // Delete Note Dialog (from sidebar hold menu)
+    deleteNoteTarget?.let { targetNote ->
+        ConfirmActionDialog(
+            title = "Move to Trash?",
+            message = "Move \"${targetNote.relativePath}\" to Trash? You can restore it for 30 days before automatic cleanup.",
+            confirmText = "Move to Trash",
+            isDestructive = true,
+            onConfirm = {
+                deleteNoteTarget = null
+                viewModel.deleteNote(targetNote)
+            },
+            onDismiss = { deleteNoteTarget = null }
         )
     }
 

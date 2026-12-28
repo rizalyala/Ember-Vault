@@ -86,6 +86,21 @@ class VaultFileManager(context: Context) {
         return oldFile.renameTo(newFile)
     }
 
+    fun renameFolder(oldFolderPath: String, newFolderPath: String): Boolean {
+        val oldDir = safeResolve(vaultRoot, oldFolderPath) ?: return false
+        val newDir = safeResolve(vaultRoot, newFolderPath) ?: return false
+        if (!oldDir.exists() || !oldDir.isDirectory) return false
+        if (newDir.exists()) return false
+        newDir.parentFile?.mkdirs()
+        return oldDir.renameTo(newDir)
+    }
+
+    fun deleteFolder(folderPath: String): Boolean {
+        val dir = safeResolve(vaultRoot, folderPath) ?: return false
+        if (!dir.exists()) return true
+        return if (dir.isDirectory) dir.deleteRecursively() else false
+    }
+
     fun exists(relativePath: String): Boolean {
         val file = safeResolve(vaultRoot, relativePath) ?: return false
         return file.exists()
