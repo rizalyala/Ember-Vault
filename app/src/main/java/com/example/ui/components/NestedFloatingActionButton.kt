@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Today
@@ -52,7 +51,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.EspressoCanvas
@@ -69,7 +67,6 @@ fun NestedFloatingActionButton(
     onNewNote: () -> Unit,
     onDailyNote: () -> Unit,
     onSearch: () -> Unit,
-    onAssistant: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val rotation by animateFloatAsState(
@@ -118,17 +115,6 @@ fun NestedFloatingActionButton(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    NestedFabActionPill(
-                        label = "Assistant",
-                        icon = Icons.Filled.AutoAwesome,
-                        iconTint = AmberPrimary,
-                        iconContainer = AmberContainer,
-                        testTag = "nested_fab_action_assistant",
-                        onClick = {
-                            onExpandedChange(false)
-                            onAssistant()
-                        }
-                    )
                     NestedFabActionPill(
                         label = "Search",
                         icon = Icons.Filled.Search,

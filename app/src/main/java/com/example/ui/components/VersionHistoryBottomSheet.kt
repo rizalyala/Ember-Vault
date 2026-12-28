@@ -338,7 +338,6 @@ private fun SnapshotReasonBadge(reason: SnapshotReason) {
         SnapshotReason.MANUAL -> AmberContainer to AmberGlow
         SnapshotReason.PRE_SYNC -> SageSuccess.copy(alpha = 0.14f) to SageSuccess
         SnapshotReason.PRE_ROLLBACK -> TerracottaError.copy(alpha = 0.14f) to TerracottaError
-        SnapshotReason.PRE_COPILOT -> AmberPrimary.copy(alpha = 0.14f) to AmberPrimary
         SnapshotReason.AUTO -> EspressoCanvas to TaupeSecondary
     }
     Text(

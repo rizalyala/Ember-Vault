@@ -16,10 +16,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.BrightnessAuto
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HealthAndSafety
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
@@ -43,7 +43,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,8 +54,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -75,11 +73,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.copilot.CopilotProvider
 import com.example.data.storage.AppThemeMode
 import com.example.data.storage.EditorTextScale
 import com.example.data.storage.SyncMode
-import com.example.ui.components.CopilotProviderSettingsDialog
+import com.example.ui.components.FLOATING_TOP_BAR_CONTENT_PADDING
+import com.example.ui.components.FloatingTopBarOverlay
+import com.example.ui.components.rememberFloatingBarScrollController
 import com.example.ui.state.EditorMode
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberContainer
@@ -95,7 +94,6 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.OnAmber
 import com.example.ui.theme.ParchmentPrimary
 import com.example.ui.theme.PlusJakartaSansFontFamily
-import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageSuccess
 import com.example.ui.theme.TaupeSecondary
 import com.example.ui.theme.TerracottaError
@@ -104,7 +102,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     state: VaultUiState,
@@ -119,11 +116,6 @@ fun SettingsScreen(
     onSetCompactNoteRows: (Boolean) -> Unit,
     onSetSmartListContinuation: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
-    // Assistant key & model
-    onSaveAssistantConfiguration: (CopilotProvider, String, String?) -> Unit,
-    onVerifyAndLoadAssistantModels: (CopilotProvider, String?, String?) -> Unit,
-    onClearAssistantKey: () -> Unit,
-    onOpenAssistantHub: () -> Unit,
     // Sync lock
     onPickSyncFolder: () -> Unit,
     onUnlinkVault: (Boolean) -> Unit,
@@ -131,18 +123,20 @@ fun SettingsScreen(
     onToggleAutoSync: (Boolean) -> Unit,
     onRunSyncNow: () -> Unit,
     // Tucked tools & maintenance
+    onOpenVaults: () -> Unit,
     onOpenSnippets: () -> Unit,
     onOpenVaultHealth: () -> Unit,
     onOpenTrash: () -> Unit,
     onImportMarkdown: () -> Unit,
+    onExportVaultBackup: () -> Unit = {},
     onRebuildIndex: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val prefs = state.appPreferences
     val syncSettings = state.syncSettings
-    val assistantConfig = state.copilot.config
+    val listState = rememberLazyListState()
+    val barController = rememberFloatingBarScrollController(listState)
 
-    var showAssistantConfigDialog by remember { mutableStateOf(false) }
     var showUnlinkDialog by remember { mutableStateOf(false) }
 
     val lastSyncLabel = remember(syncSettings.lastSyncTime) {
@@ -150,57 +144,19 @@ fun SettingsScreen(
         else SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(syncSettings.lastSyncTime))
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(EspressoCanvas)
     ) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.nav_settings),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = PlusJakartaSansFontFamily,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = ParchmentPrimary
-                )
-            },
-            navigationIcon = {
-                if (showMenuButton) {
-                    IconButton(
-                        onClick = onOpenDrawer,
-                        modifier = Modifier.testTag("settings_open_drawer_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_open_sidebar),
-                            tint = ParchmentPrimary
-                        )
-                    }
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = onToggleRightSidebar,
-                    modifier = Modifier.testTag("settings_toggle_context_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ViewSidebar,
-                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
-                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary
-                    )
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = EspressoCanvas)
-        )
-
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 700.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+                    .widthIn(max = 700.dp)
+                    .nestedScroll(barController.nestedScrollConnection),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = FLOATING_TOP_BAR_CONTENT_PADDING, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 // 1. APPEARANCE
@@ -294,100 +250,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // 3. ASSISTANT
-                item(key = "section_assistant") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsSectionHeader(title = "Assistant")
-                        SettingsGroupCard {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.padding(16.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(if (assistantConfig.isReadyToRun) SageSuccess else AmberPrimary)
-                                        )
-                                        Text(
-                                            text = if (assistantConfig.isReadyToRun) {
-                                                assistantConfig.provider.label
-                                            } else {
-                                                "No API key added"
-                                            },
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = ParchmentPrimary
-                                        )
-                                    }
-                                    if (assistantConfig.hasStoredKey) {
-                                        Text(
-                                            text = "Saved",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = SageSuccess,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(SageContainer)
-                                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = if (assistantConfig.isReadyToRun) {
-                                        "Model: ${assistantConfig.modelName}"
-                                    } else {
-                                        "Add a Gemini, OpenAI, or OpenRouter key to summarize and link notes."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TaupeSecondary
-                                )
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Button(
-                                        onClick = { showAssistantConfigDialog = true },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = AmberPrimary,
-                                            contentColor = OnAmber
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("settings_assistant_key_button")
-                                    ) {
-                                        Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (assistantConfig.hasStoredKey) "Key & model" else "Add key")
-                                    }
-                                    OutlinedButton(
-                                        onClick = onOpenAssistantHub,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("settings_open_assistant_hub_button")
-                                    ) {
-                                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = AmberPrimary, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Open chat", color = ParchmentPrimary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4. SYNC
+                // 3. SYNC
                 item(key = "section_sync") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsSectionHeader(title = "Sync")
@@ -559,11 +422,21 @@ fun SettingsScreen(
                     }
                 }
 
-                // 5. VAULT TOOLS
+                // 4. VAULT TOOLS
                 item(key = "section_vault_tools") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsSectionHeader(title = "Vault tools")
                         SettingsGroupCard {
+                            SettingsNavActionRow(
+                                icon = Icons.Filled.FolderOpen,
+                                iconTint = SageSuccess,
+                                title = stringResource(R.string.vault_manager_title),
+                                subtitle = state.activeVault?.name ?: "Manage vaults & Obsidian imports",
+                                badge = state.vaults.size.takeIf { it > 1 }?.toString(),
+                                testTag = "settings_nav_vaults",
+                                onClick = onOpenVaults
+                            )
+                            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f), modifier = Modifier.padding(horizontal = 16.dp))
                             SettingsNavActionRow(
                                 icon = Icons.Filled.Palette,
                                 iconTint = AmberPrimary,
@@ -608,6 +481,15 @@ fun SettingsScreen(
                             )
                             HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f), modifier = Modifier.padding(horizontal = 16.dp))
                             SettingsNavActionRow(
+                                icon = Icons.Filled.Archive,
+                                iconTint = AmberPrimary,
+                                title = stringResource(R.string.settings_export_zip_title),
+                                subtitle = stringResource(R.string.settings_export_zip_subtitle),
+                                testTag = "settings_export_zip_backup",
+                                onClick = onExportVaultBackup
+                            )
+                            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f), modifier = Modifier.padding(horizontal = 16.dp))
+                            SettingsNavActionRow(
                                 icon = Icons.Filled.Refresh,
                                 iconTint = TaupeSecondary,
                                 title = "Rebuild index",
@@ -631,18 +513,50 @@ fun SettingsScreen(
                 }
             }
         }
-    }
 
-    if (showAssistantConfigDialog) {
-        CopilotProviderSettingsDialog(
-            config = assistantConfig,
-            availableModels = state.copilot.availableModels,
-            isFetchingModels = state.copilot.isFetchingModels,
-            connectionStatus = state.copilot.connectionStatus,
-            onSave = onSaveAssistantConfiguration,
-            onVerifyAndLoadModels = onVerifyAndLoadAssistantModels,
-            onClearKey = onClearAssistantKey,
-            onDismiss = { showAssistantConfigDialog = false }
+        FloatingTopBarOverlay(
+            visible = barController.isVisible,
+            isScrolled = barController.isScrolled,
+            leading = if (showMenuButton) {
+                {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("settings_open_drawer_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_open_sidebar),
+                            tint = ParchmentPrimary
+                        )
+                    }
+                }
+            } else null,
+            title = {
+                Text(
+                    text = stringResource(R.string.nav_settings),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = ParchmentPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            actions = {
+                IconButton(
+                    onClick = onToggleRightSidebar,
+                    modifier = Modifier.testTag("settings_toggle_context_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewSidebar,
+                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
+                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            },
+            modifier = Modifier.align(Alignment.TopCenter)
         )
     }
 
@@ -662,7 +576,7 @@ fun SettingsScreen(
             },
             text = {
                 Text(
-                    text = "Choose whether to keep your synced notes inside EmberVault or move them to Trash so you can connect a completely fresh vault folder.",
+                    text = "Choose whether to keep your synced notes inside Uteku or move them to Trash so you can connect a completely fresh vault folder.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TaupeSecondary
                 )

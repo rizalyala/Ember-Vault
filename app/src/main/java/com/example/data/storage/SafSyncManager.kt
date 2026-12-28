@@ -9,15 +9,26 @@ import com.example.data.parser.MarkdownParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class VaultImportResult(
+    val notesImported: Int,
+    val foldersCreated: Int,
+    val snippetsImported: Int,
+    val errors: Int
+)
 
 data class SyncReport(
     val pushed: Int = 0,
     val pulled: Int = 0,
     val updatedLocal: Int = 0,
     val updatedRemote: Int = 0,
+    val deletedRemote: Int = 0,
     val unchanged: Int = 0,
     val conflicts: Int = 0,
     val errors: Int = 0,
@@ -27,6 +38,7 @@ data class SyncReport(
         val parts = mutableListOf<String>()
         if (pushed + updatedRemote > 0) parts.add("${pushed + updatedRemote} pushed")
         if (pulled + updatedLocal > 0) parts.add("${pulled + updatedLocal} pulled")
+        if (deletedRemote > 0) parts.add("$deletedRemote deleted")
         if (conflicts > 0) parts.add("$conflicts conflict(s) saved")
         if (unchanged > 0) parts.add("$unchanged unchanged")
         if (errors > 0) parts.add("$errors errors")
@@ -47,6 +59,80 @@ class SafSyncManager(
     private val fileManager: VaultFileManager
 ) {
     private val resolver = context.contentResolver
+    private val legacyPendingDeletesFile: File
+        get() = File(context.filesDir, "sync_pending_deletes.json")
+
+    private val pendingDeletesFile: File
+        get() = File(fileManager.vaultRoot, ".ember_pending_deletes.json")
+
+    @Synchronized
+    fun readPendingRemoteDeletes(): Set<String> {
+        val file = pendingDeletesFile
+        val source = when {
+            file.exists() -> file
+            fileManager.activeVaultId == VaultRegistryStore.DEFAULT_VAULT_ID && legacyPendingDeletesFile.exists() -> legacyPendingDeletesFile
+            else -> return emptySet()
+        }
+        val parsed = runCatching {
+            val array = JSONArray(source.readText(Charsets.UTF_8))
+            buildSet {
+                for (i in 0 until array.length()) {
+                    val path = fileManager.normalizeRelativePath(array.optString(i))
+                    if (path.isNotEmpty()) add(path)
+                }
+            }
+        }.getOrDefault(emptySet())
+        if (source == legacyPendingDeletesFile && parsed.isNotEmpty()) {
+            writePendingRemoteDeletes(parsed)
+            runCatching { legacyPendingDeletesFile.delete() }
+        }
+        return parsed
+    }
+
+    @Synchronized
+    fun queueRemoteDeletes(relativePaths: Collection<String>) {
+        if (relativePaths.isEmpty()) return
+        val updated = readPendingRemoteDeletes().toMutableSet()
+        relativePaths.forEach { raw ->
+            val clean = fileManager.normalizeRelativePath(raw)
+            if (clean.isNotEmpty()) updated.add(clean)
+        }
+        writePendingRemoteDeletes(updated)
+    }
+
+    @Synchronized
+    fun clearRemoteDeletes(relativePaths: Collection<String>) {
+        if (relativePaths.isEmpty()) return
+        val updated = readPendingRemoteDeletes().toMutableSet()
+        var changed = false
+        relativePaths.forEach { raw ->
+            val clean = fileManager.normalizeRelativePath(raw)
+            if (updated.remove(clean)) changed = true
+        }
+        if (changed) writePendingRemoteDeletes(updated)
+    }
+
+    @Synchronized
+    fun clearAllRemoteDeletes() {
+        if (pendingDeletesFile.exists()) {
+            pendingDeletesFile.delete()
+        }
+        if (fileManager.activeVaultId == VaultRegistryStore.DEFAULT_VAULT_ID && legacyPendingDeletesFile.exists()) {
+            legacyPendingDeletesFile.delete()
+        }
+    }
+
+    private fun writePendingRemoteDeletes(paths: Set<String>) {
+        val file = pendingDeletesFile
+        if (paths.isEmpty()) {
+            if (file.exists()) file.delete()
+            return
+        }
+        file.parentFile?.mkdirs()
+        val array = JSONArray()
+        paths.sorted().forEach { array.put(it) }
+        file.writeText(array.toString(), Charsets.UTF_8)
+    }
 
     fun persistTreePermission(uri: Uri): String {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -134,11 +220,15 @@ class SafSyncManager(
         var pulled = 0
         var updatedLocal = 0
         var updatedRemote = 0
+        var deletedRemote = 0
         var unchanged = 0
         var conflicts = 0
         var errors = 0
         val details = mutableListOf<String>()
         val conflictStamp = SimpleDateFormat("yyyy-MM-dd HHmmss", Locale.US).format(Date())
+
+        val pendingDeletes = readPendingRemoteDeletes().toMutableSet()
+        var pendingDeletesChanged = false
 
         val localMap = fileManager.listAllMarkdownFiles().associateBy { it.relativePath }
         val remoteDocs = mutableMapOf<String, RemoteDocEntry>()
@@ -146,6 +236,13 @@ class SafSyncManager(
         remoteFolders[""] = rootDocId
 
         walkRemoteTree(treeUri, rootDocId, "", remoteDocs, remoteFolders)
+
+        // Drop tombstones for notes that exist locally again (recreated or restored)
+        val staleCleared = pendingDeletes.filter { path -> localMap.containsKey(path) }
+        if (staleCleared.isNotEmpty()) {
+            pendingDeletes.removeAll(staleCleared.toSet())
+            pendingDeletesChanged = true
+        }
 
         val allPaths = (localMap.keys + remoteDocs.keys).sorted()
         for (relPath in allPaths) {
@@ -171,7 +268,23 @@ class SafSyncManager(
                     }
 
                     local == null && remote != null -> {
-                        if (mode == SyncMode.PULL_ONLY || mode == SyncMode.MERGE_NEWEST) {
+                        if (pendingDeletes.contains(relPath)) {
+                            if (mode == SyncMode.PUSH_ONLY || mode == SyncMode.MERGE_NEWEST) {
+                                val deleted = runCatching {
+                                    DocumentsContract.deleteDocument(resolver, remote.uri)
+                                }.getOrDefault(false)
+                                if (deleted) {
+                                    pendingDeletes.remove(relPath)
+                                    pendingDeletesChanged = true
+                                    deletedRemote++
+                                    details.add("✕ Deleted remote $relPath")
+                                } else {
+                                    errors++
+                                    details.add("! Could not delete remote $relPath")
+                                }
+                            }
+                            // In PULL_ONLY, skip pulling back a locally trashed note
+                        } else if (mode == SyncMode.PULL_ONLY || mode == SyncMode.MERGE_NEWEST) {
                             val remoteContent = readRemoteText(remote.uri)
                             fileManager.writeNote(relPath, remoteContent, remote.lastModified)
                             pulled++
@@ -235,11 +348,16 @@ class SafSyncManager(
             }
         }
 
+        if (pendingDeletesChanged) {
+            writePendingRemoteDeletes(pendingDeletes)
+        }
+
         SyncReport(
             pushed = pushed,
             pulled = pulled,
             updatedLocal = updatedLocal,
             updatedRemote = updatedRemote,
+            deletedRemote = deletedRemote,
             unchanged = unchanged,
             conflicts = conflicts,
             errors = errors,
@@ -266,6 +384,192 @@ class SafSyncManager(
             writeRemoteText(uri, content)
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * Scans a user-selected SAF folder (such as an existing Obsidian vault) without modifying it.
+     * Collects markdown notes, folders, CSS files under `.obsidian/snippets/`, and
+     * `.obsidian/appearance.json` enabled snippet names.
+     */
+    suspend fun scanObsidianVault(treeUri: Uri): VaultScanPreview = withContext(Dispatchers.IO) {
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val displayName = resolveFolderDisplayName(treeUri)
+        val remoteDocs = mutableMapOf<String, RemoteDocEntry>()
+        val remoteFolders = mutableMapOf<String, String>()
+        remoteFolders[""] = rootDocId
+        walkRemoteTree(treeUri, rootDocId, "", remoteDocs, remoteFolders)
+
+        val snippetEntries = listObsidianSnippetDocs(treeUri, rootDocId)
+        val enabledNames = readObsidianEnabledSnippets(treeUri, rootDocId)
+
+        VaultScanPreview(
+            treeUri = treeUri.toString(),
+            suggestedName = displayName.ifBlank { "Imported Vault" },
+            markdownCount = remoteDocs.size,
+            folderCount = remoteFolders.keys.count { it.isNotEmpty() },
+            cssSnippetFiles = snippetEntries.map { it.first }.sorted(),
+            enabledSnippetNames = enabledNames
+        )
+    }
+
+    /**
+     * Copies notes, folders, and CSS files under `.obsidian/snippets/` from a SAF folder into
+     * [targetProfile]. Preserves original `.md` modification times and respects
+     * `.obsidian/appearance.json` toggles.
+     */
+    suspend fun importObsidianVaultToProfile(
+        treeUri: Uri,
+        targetProfile: VaultProfile,
+        preview: VaultScanPreview,
+        onProgress: (String) -> Unit = {}
+    ): VaultImportResult = withContext(Dispatchers.IO) {
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val remoteDocs = mutableMapOf<String, RemoteDocEntry>()
+        val remoteFolders = mutableMapOf<String, String>()
+        remoteFolders[""] = rootDocId
+
+        onProgress("Reading vault folders…")
+        walkRemoteTree(treeUri, rootDocId, "", remoteDocs, remoteFolders)
+
+        fileManager.ensureVaultDirectories(targetProfile)
+
+        var foldersCreated = 0
+        var notesImported = 0
+        var snippetsImported = 0
+        var errors = 0
+
+        remoteFolders.keys.filter { it.isNotEmpty() }.sorted().forEach { relFolder ->
+            if (fileManager.ensureFolderFor(targetProfile, relFolder)) {
+                foldersCreated++
+            }
+        }
+
+        val sortedDocs = remoteDocs.values.sortedBy { it.relativePath.lowercase() }
+        sortedDocs.forEachIndexed { index, doc ->
+            if (index == 0 || (index + 1) % 10 == 0 || index == sortedDocs.lastIndex) {
+                onProgress("Importing note ${index + 1} of ${sortedDocs.size}…")
+            }
+            runCatching {
+                val content = readRemoteText(doc.uri)
+                fileManager.writeNoteFor(targetProfile, doc.relativePath, content, doc.lastModified)
+                notesImported++
+            }.onFailure {
+                errors++
+            }
+        }
+
+        val snippetDocs = listObsidianSnippetDocs(treeUri, rootDocId)
+        if (snippetDocs.isNotEmpty()) {
+            onProgress("Importing CSS snippets…")
+            val enabledSet = preview.enabledSnippetNames.map { it.lowercase() }.toSet()
+            val manifestEntries = mutableListOf<SnippetManifestEntry>()
+            snippetDocs.sortedBy { it.first.lowercase() }.forEachIndexed { idx, (fileName, docUri) ->
+                runCatching {
+                    val css = readRemoteText(docUri)
+                    fileManager.writeSnippetFor(targetProfile, fileName, css)
+                    val stem = fileName.removeSuffix(".css").removeSuffix(".CSS")
+                    val displayName = stem
+                        .replace(Regex("""[-_]+"""), " ")
+                        .trim()
+                        .replaceFirstChar { it.uppercase() }
+                        .ifBlank { stem }
+                    val isEnabled = enabledSet.contains(stem.lowercase()) ||
+                        enabledSet.contains(fileName.lowercase())
+                    manifestEntries.add(
+                        SnippetManifestEntry(
+                            id = "obs_${stem}_${idx}",
+                            name = displayName,
+                            description = "Imported from .obsidian/snippets",
+                            fileName = fileName,
+                            isEnabled = isEnabled,
+                            sortOrder = idx,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                    snippetsImported++
+                }.onFailure {
+                    errors++
+                }
+            }
+            if (manifestEntries.isNotEmpty()) {
+                fileManager.writeSnippetManifest(manifestEntries, targetProfile)
+            }
+        }
+
+        VaultImportResult(
+            notesImported = notesImported,
+            foldersCreated = foldersCreated,
+            snippetsImported = snippetsImported,
+            errors = errors
+        )
+    }
+
+    private fun findChildDoc(treeUri: Uri, parentDocId: String, targetName: String): Pair<String, String>? {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        return runCatching {
+            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(1) ?: continue
+                    if (name == targetName) {
+                        val id = cursor.getString(0) ?: return@use null
+                        val mime = cursor.getString(2).orEmpty()
+                        return@use id to mime
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun listObsidianSnippetDocs(treeUri: Uri, rootDocId: String): List<Pair<String, Uri>> {
+        val obsidianDir = findChildDoc(treeUri, rootDocId, ".obsidian") ?: return emptyList()
+        if (obsidianDir.second != DocumentsContract.Document.MIME_TYPE_DIR) return emptyList()
+        val snippetsDir = findChildDoc(treeUri, obsidianDir.first, "snippets") ?: return emptyList()
+        if (snippetsDir.second != DocumentsContract.Document.MIME_TYPE_DIR) return emptyList()
+
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, snippetsDir.first)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        return runCatching {
+            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0) ?: continue
+                        val name = cursor.getString(1) ?: continue
+                        val mime = cursor.getString(2).orEmpty()
+                        if (mime != DocumentsContract.Document.MIME_TYPE_DIR && name.endsWith(".css", ignoreCase = true)) {
+                            add(name to DocumentsContract.buildDocumentUriUsingTree(treeUri, id))
+                        }
+                    }
+                }
+            }.orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun readObsidianEnabledSnippets(treeUri: Uri, rootDocId: String): Set<String> {
+        val obsidianDir = findChildDoc(treeUri, rootDocId, ".obsidian") ?: return emptySet()
+        if (obsidianDir.second != DocumentsContract.Document.MIME_TYPE_DIR) return emptySet()
+        val appearanceFile = findChildDoc(treeUri, obsidianDir.first, "appearance.json") ?: return emptySet()
+        val appearanceUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, appearanceFile.first)
+        return runCatching {
+            val raw = readRemoteText(appearanceUri)
+            val json = JSONObject(raw)
+            val arr = json.optJSONArray("enabledCssSnippets") ?: return@runCatching emptySet()
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i).trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        }.getOrDefault(emptySet())
     }
 
     private fun walkRemoteTree(

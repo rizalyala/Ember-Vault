@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,19 +14,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +40,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -40,6 +50,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.CssSnippetEntity
@@ -49,6 +60,9 @@ import com.example.data.parser.ResolvedPreviewTheme
 import com.example.ui.theme.EmberTheme
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 private sealed class MdBlock {
@@ -62,6 +76,7 @@ private sealed class MdBlock {
     data class Callout(val type: String, val title: String, val bodyLines: List<String>) : MdBlock()
     data class CodeBlock(val language: String, val code: String) : MdBlock()
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock()
+    data class ImageBlock(val target: String, val caption: String) : MdBlock()
     data object Divider : MdBlock()
 }
 
@@ -81,7 +96,11 @@ fun MarkdownPreviewWebView(
     modifier: Modifier = Modifier,
     compactPreview: Boolean = false,
     preferredFontSizeSp: Float? = null,
-    showFrontmatter: Boolean = true
+    showFrontmatter: Boolean = true,
+    scrollState: ScrollState = rememberScrollState(),
+    topPadding: Dp? = null,
+    bottomPadding: Dp? = null,
+    resolveAttachmentFile: (String) -> File? = { null }
 ) {
     val activePalette = EmberTheme.palette
     val baseTheme = remember(enabledSnippets, activePalette) {
@@ -99,10 +118,9 @@ fun MarkdownPreviewWebView(
             if (showFrontmatter) parsed else parsed.filterNot { it is MdBlock.Frontmatter }
         }
     }
-    val scrollState = rememberScrollState()
     val horizontalPad = if (compactPreview) 14.dp else 20.dp
-    val topPad = if (compactPreview) 12.dp else 18.dp
-    val bottomPad = if (compactPreview) 18.dp else 88.dp
+    val topPad = topPadding ?: if (compactPreview) 12.dp else 18.dp
+    val bottomPad = bottomPadding ?: if (compactPreview) 18.dp else 88.dp
 
     Column(
         modifier = modifier
@@ -131,7 +149,8 @@ fun MarkdownPreviewWebView(
                     compactPreview = compactPreview,
                     onWikiLinkClick = onWikiLinkClick,
                     onTagClick = onTagClick,
-                    onCheckboxToggle = onCheckboxToggle
+                    onCheckboxToggle = onCheckboxToggle,
+                    resolveAttachmentFile = resolveAttachmentFile
                 )
             }
         }
@@ -146,7 +165,8 @@ private fun RenderMarkdownBlock(
     compactPreview: Boolean,
     onWikiLinkClick: (String) -> Unit,
     onTagClick: (String) -> Unit,
-    onCheckboxToggle: (Int) -> Unit
+    onCheckboxToggle: (Int) -> Unit,
+    resolveAttachmentFile: (String) -> File?
 ) {
     val scale = if (compactPreview) 0.9f else 1f
 
@@ -596,6 +616,15 @@ private fun RenderMarkdownBlock(
             }
         }
 
+        is MdBlock.ImageBlock -> {
+            LocalVaultImage(
+                target = block.target,
+                caption = block.caption,
+                theme = theme,
+                resolveAttachmentFile = resolveAttachmentFile
+            )
+        }
+
         MdBlock.Divider -> {
             val hrCss = theme.forTag("hr")
             HorizontalDivider(
@@ -605,6 +634,96 @@ private fun RenderMarkdownBlock(
             )
         }
     }
+}
+
+@Composable
+private fun LocalVaultImage(
+    target: String,
+    caption: String,
+    theme: ResolvedPreviewTheme,
+    resolveAttachmentFile: (String) -> File?
+) {
+    val file = remember(target) { resolveAttachmentFile(target) }
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = file?.absolutePath, key2 = file?.lastModified()) {
+        value = if (file != null && file.isFile) {
+            withContext(Dispatchers.IO) { decodeSampledBitmap(file, maxDimPx = 1280) }
+        } else {
+            null
+        }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded.asImageBitmap(),
+                contentDescription = caption.ifBlank { target },
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(0.75.dp, theme.borderSubtle, RoundedCornerShape(12.dp))
+            )
+            if (caption.isNotBlank() && caption != target) {
+                Text(
+                    text = caption,
+                    style = TextStyle(
+                        fontFamily = theme.baseFontFamily,
+                        fontSize = 12.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = theme.textMuted
+                    ),
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(theme.bgSurface)
+                    .border(0.75.dp, theme.borderSubtle, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.BrokenImage,
+                    contentDescription = null,
+                    tint = theme.textMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Image not found: ${caption.ifBlank { target }}",
+                    style = TextStyle(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        color = theme.textMuted
+                    )
+                )
+            }
+        }
+    }
+}
+
+private fun decodeSampledBitmap(file: File, maxDimPx: Int): Bitmap? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0) return@runCatching null
+        var sample = 1
+        while ((rawW / sample) > maxDimPx || (rawH / sample) > maxDimPx) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+    }.getOrNull()
 }
 
 @Suppress("DEPRECATION")
@@ -853,6 +972,30 @@ private fun parseBlocks(markdown: String): List<MdBlock> {
             continue
         }
 
+        // Obsidian image embed: ![[attachments/photo.jpg]] or ![[photo.jpg|Caption]]
+        val obsImg = Regex("""^!\[\[([^\]]+)\]\]$""").find(trimmed)
+        if (obsImg != null) {
+            val raw = obsImg.groupValues[1]
+            val target = raw.substringBefore('|').trim()
+            val caption = if (raw.contains('|')) raw.substringAfter('|').trim() else ""
+            blocks.add(MdBlock.ImageBlock(target = target, caption = caption))
+            i++
+            continue
+        }
+
+        // Standard Markdown image: ![alt](attachments/photo.jpg)
+        val mdImg = Regex("""^!\[([^\]]*)\]\(([^)]+)\)$""").find(trimmed)
+        if (mdImg != null) {
+            blocks.add(
+                MdBlock.ImageBlock(
+                    target = mdImg.groupValues[2].trim(),
+                    caption = mdImg.groupValues[1].trim()
+                )
+            )
+            i++
+            continue
+        }
+
         // Blockquote / Obsidian Callout
         if (trimmed.startsWith(">")) {
             val quoteLines = mutableListOf<String>()
@@ -919,6 +1062,8 @@ private fun parseBlocks(markdown: String): List<MdBlock> {
                 cur.startsWith("```") ||
                 cur.startsWith("~~~") ||
                 cur.startsWith(">") ||
+                cur.startsWith("![[") ||
+                cur.matches(Regex("""^!\[.*\]\(.*\)$""")) ||
                 cur.matches(Regex("""^[-*+]\s+.*""")) ||
                 cur.matches(Regex("""^\d+\.\s+.*""")) ||
                 cur.matches(Regex("""^(-{3,}|\*{3,}|_{3,})$"""))

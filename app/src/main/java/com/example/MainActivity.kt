@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -9,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
@@ -52,20 +54,26 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.export.NotePdfExporter
 import com.example.data.local.NoteEntity
+import com.example.data.storage.VaultProfile
 import com.example.ui.components.BacklinksBottomSheet
 import com.example.ui.components.ConfirmActionDialog
-import com.example.ui.components.CopilotBottomSheet
+import com.example.ui.components.CreateVaultDialog
 import com.example.ui.components.DeleteFolderChoiceDialog
+import com.example.ui.components.DeleteVaultConfirmDialog
 import com.example.ui.components.MoveNoteToFolderDialog
 import com.example.ui.components.NestedFloatingActionButton
+import com.example.ui.components.ObsidianImportPreviewDialog
 import com.example.ui.components.QuickCaptureSheet
 import com.example.ui.components.QuickSwitcherDialog
+import com.example.ui.components.RenameVaultDialog
 import com.example.ui.components.RightContextSidebarContent
 import com.example.ui.components.SidebarDrawerContent
 import com.example.ui.components.TextPromptDialog
-import com.example.ui.screens.CopilotHubScreen
+import com.example.ui.components.VaultSwitcherSheet
 import com.example.ui.screens.CssSnippetsScreen
 import com.example.ui.screens.GraphViewScreen
 import com.example.ui.screens.NoteEditorScreen
@@ -74,6 +82,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TagsBrowserScreen
 import com.example.ui.screens.TrashBinScreen
 import com.example.ui.screens.VaultHealthScreen
+import com.example.ui.screens.VaultManagerScreen
 import com.example.ui.state.WorkspaceDestination
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.EmberVaultTheme
@@ -144,12 +153,40 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
     var showBacklinksSheet by remember { mutableStateOf(false) }
     var isNestedFabExpanded by remember { mutableStateOf(false) }
 
+    // Multi-vault UI state
+    var showVaultSwitcherSheet by remember { mutableStateOf(false) }
+    var showCreateVaultDialog by remember { mutableStateOf(false) }
+    var createVaultFolderUri by remember { mutableStateOf<Uri?>(null) }
+    var createVaultFolderName by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    var renameVaultTarget by remember { mutableStateOf<VaultProfile?>(null) }
+    var deleteVaultTarget by remember { mutableStateOf<VaultProfile?>(null) }
+    var pendingInsertedImagePath by remember { mutableStateOf<String?>(null) }
+    var pendingBackupVaultId by remember { mutableStateOf<String?>(null) }
+
     // Zero-permission SAF launchers
     val pickSyncFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
             viewModel.onSyncFolderPicked(uri)
+        }
+    }
+
+    val pickImportVaultFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.startObsidianImportScan(uri)
+        }
+    }
+
+    val pickCreateVaultFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            createVaultFolderUri = uri
+            createVaultFolderName = viewModel.resolveFolderDisplayName(uri)
         }
     }
 
@@ -166,6 +203,31 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
     ) { uri ->
         if (uri != null) {
             viewModel.exportActiveNoteToUri(uri)
+        }
+    }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val savedPath = viewModel.importImageAttachment(uri)
+                if (savedPath != null) {
+                    pendingInsertedImagePath = savedPath
+                } else {
+                    viewModel.postMessage("Could not embed selected image")
+                }
+            }
+        }
+    }
+
+    val exportVaultZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val targetId = pendingBackupVaultId
+        pendingBackupVaultId = null
+        if (uri != null) {
+            viewModel.exportVaultBackupToUri(uri, targetId)
         }
     }
 
@@ -273,6 +335,10 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                 onRequestDeleteNote = { note ->
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
                     deleteNoteTarget = note
+                },
+                onOpenVaultSwitcher = {
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    showVaultSwitcherSheet = true
                 }
             )
         }
@@ -306,35 +372,13 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                 onSelectTag = { tag ->
                     viewModel.setTagFilter(tag, navigateToNotes = true)
                     if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
-                },
-                onOpenAssistantForNote = {
-                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
-                    viewModel.openEditorCopilotSheet()
-                },
-                onRunAssistantAction = { action ->
-                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
-                    viewModel.openEditorCopilotSheet()
-                    viewModel.runCopilotNoteAction(action)
-                },
-                onSuggestLinksAndTags = {
-                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
-                    viewModel.openEditorCopilotSheet()
-                    viewModel.requestCopilotLinkAndTagSuggestions()
-                },
-                onOpenAssistantHub = {
-                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
-                    viewModel.navigateTo(WorkspaceDestination.COPILOT)
-                },
-                onOpenSettings = {
-                    if (!isExpandedWidth) viewModel.setRightSidebarOpen(false)
-                    viewModel.navigateTo(WorkspaceDestination.SETTINGS)
                 }
             )
         }
 
         val workspaceContent: @Composable () -> Unit = {
             val showNestedFab = state.destination != WorkspaceDestination.EDITOR &&
-                state.destination != WorkspaceDestination.COPILOT
+                state.destination != WorkspaceDestination.VAULTS
 
             Scaffold(
                 containerColor = EspressoCanvas,
@@ -391,7 +435,9 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                     onCreateFirstNote = { showNewNoteDialog = true },
                                     onImportMarkdown = {
                                         importMarkdownLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
-                                    }
+                                    },
+                                    onSortOrderChange = { order -> viewModel.setNoteSortOrder(order) },
+                                    onViewModeChange = { mode -> viewModel.setNoteViewMode(mode) }
                                 )
                             }
 
@@ -427,10 +473,25 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                     },
                                     onRequestDelete = { showDeleteDialog = true },
                                     onOpenQuickSwitcher = { viewModel.openQuickSwitcher() },
-                                    onOpenCopilot = { viewModel.openEditorCopilotSheet() },
                                     onReadSnapshot = { entry -> viewModel.readSnapshotContent(entry.noteId, entry) },
                                     onSaveManualSnapshot = { viewModel.saveManualSnapshot() },
-                                    onRestoreSnapshot = { entry -> viewModel.restoreSnapshot(entry) }
+                                    onRestoreSnapshot = { entry -> viewModel.restoreSnapshot(entry) },
+                                    onPickImage = {
+                                        pickImageLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    pendingInsertedImagePath = pendingInsertedImagePath,
+                                    onConsumeInsertedImagePath = { pendingInsertedImagePath = null },
+                                    onExportPdf = { title, markdown ->
+                                        NotePdfExporter.printNoteAsPdf(
+                                            context = context,
+                                            title = title,
+                                            markdown = markdown,
+                                            resolveAttachmentFile = { ref -> viewModel.resolveAttachmentFile(ref) }
+                                        )
+                                    },
+                                    resolveAttachmentFile = { ref -> viewModel.resolveAttachmentFile(ref) }
                                 )
                             }
 
@@ -503,31 +564,34 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                 )
                             }
 
-                            WorkspaceDestination.COPILOT -> {
-                                CopilotHubScreen(
-                                    state = state,
-                                    showMenuButton = showMenu,
-                                    isRightSidebarOpen = state.isRightSidebarOpen,
-                                    onOpenDrawer = openDrawer,
-                                    onToggleRightSidebar = toggleRightSidebar,
-                                    onNewSession = { viewModel.startNewCopilotSession() },
-                                    onSelectSession = { viewModel.selectCopilotSession(it) },
-                                    onDeleteSession = { viewModel.deleteCopilotSession(it) },
-                                    onToggleAttachedNote = { viewModel.toggleCopilotHubAttachedNote(it) },
-                                    onSetAttachedNotes = { viewModel.setCopilotHubAttachedNotes(it) },
-                                    onSendPrompt = { viewModel.sendCopilotChatPrompt(it, fromEditorSheet = false) },
-                                    onStopGeneration = { viewModel.stopCopilotGeneration() },
-                                    onCitationClick = { title -> viewModel.openOrPromptWikiLink(title) },
-                                    onSaveReplyAsNote = { markdown -> viewModel.saveCopilotReplyAsNote(markdown) },
-                                    onSaveConfiguration = { provider, modelName, apiKeyInput ->
-                                        viewModel.saveCopilotConfiguration(provider, modelName, apiKeyInput)
+                            WorkspaceDestination.VAULTS -> {
+                                VaultManagerScreen(
+                                    vaults = state.vaults,
+                                    activeVaultId = state.activeVault?.id,
+                                    onBack = { viewModel.navigateBack() },
+                                    onSelectVault = { vaultId -> viewModel.switchVault(vaultId) },
+                                    onNewVaultClick = {
+                                        createVaultFolderUri = null
+                                        createVaultFolderName = null
+                                        showCreateVaultDialog = true
                                     },
-                                    onVerifyAndLoadModels = { provider, apiKeyInput, preferredModel ->
-                                        viewModel.verifyAndLoadAssistantModels(provider, apiKeyInput, preferredModel)
+                                    onImportObsidianClick = {
+                                        pickImportVaultFolderLauncher.launch(null)
                                     },
-                                    onClearKey = { viewModel.clearCopilotApiKey() },
-                                    onClearError = { viewModel.clearCopilotError() },
-                                    onCopiedToast = { viewModel.postMessage("Copied Assistant response") }
+                                    onRenameVaultClick = { profile -> renameVaultTarget = profile },
+                                    onDeleteVaultClick = { profile -> deleteVaultTarget = profile },
+                                    onSyncVaultClick = { profile ->
+                                        if (profile.id == state.activeVault?.id) {
+                                            viewModel.runFolderSync()
+                                        } else {
+                                            viewModel.switchVault(profile.id)
+                                        }
+                                    },
+                                    onExportVaultBackup = { profile ->
+                                        pendingBackupVaultId = profile.id
+                                        exportVaultZipLauncher.launch(viewModel.suggestBackupFileName(profile))
+                                    },
+                                    onOpenSyncSettings = { viewModel.navigateTo(WorkspaceDestination.SETTINGS) }
                                 )
                             }
 
@@ -545,24 +609,21 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                     onSetCompactNoteRows = { viewModel.setCompactNoteRows(it) },
                                     onSetSmartListContinuation = { viewModel.setSmartListContinuation(it) },
                                     onSetThemeMode = { viewModel.setThemeMode(it) },
-                                    onSaveAssistantConfiguration = { provider, modelName, apiKeyInput ->
-                                        viewModel.saveCopilotConfiguration(provider, modelName, apiKeyInput)
-                                    },
-                                    onVerifyAndLoadAssistantModels = { provider, apiKeyInput, preferredModel ->
-                                        viewModel.verifyAndLoadAssistantModels(provider, apiKeyInput, preferredModel)
-                                    },
-                                    onClearAssistantKey = { viewModel.clearCopilotApiKey() },
-                                    onOpenAssistantHub = { viewModel.navigateTo(WorkspaceDestination.COPILOT) },
                                     onPickSyncFolder = { pickSyncFolderLauncher.launch(null) },
                                     onUnlinkVault = { clearNotes -> viewModel.unlinkVault(clearNotes) },
                                     onSelectSyncMode = { viewModel.setSyncMode(it) },
                                     onToggleAutoSync = { viewModel.setAutoSyncEnabled(it) },
                                     onRunSyncNow = { viewModel.runFolderSync() },
+                                    onOpenVaults = { viewModel.navigateTo(WorkspaceDestination.VAULTS) },
                                     onOpenSnippets = { viewModel.navigateTo(WorkspaceDestination.SNIPPETS) },
                                     onOpenVaultHealth = { viewModel.navigateTo(WorkspaceDestination.HEALTH) },
                                     onOpenTrash = { viewModel.navigateTo(WorkspaceDestination.TRASH) },
                                     onImportMarkdown = {
                                         importMarkdownLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                                    },
+                                    onExportVaultBackup = {
+                                        pendingBackupVaultId = state.activeVault?.id
+                                        exportVaultZipLauncher.launch(viewModel.suggestBackupFileName(state.activeVault))
                                     },
                                     onRebuildIndex = { viewModel.rebuildVaultIndex() }
                                 )
@@ -576,8 +637,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                 onExpandedChange = { isNestedFabExpanded = it },
                                 onNewNote = { showNewNoteDialog = true },
                                 onDailyNote = { viewModel.openDailyNote() },
-                                onSearch = { viewModel.openQuickSwitcher() },
-                                onAssistant = { viewModel.navigateTo(WorkspaceDestination.COPILOT) }
+                                onSearch = { viewModel.openQuickSwitcher() }
                             )
                         }
 
@@ -854,41 +914,85 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         )
     }
 
-    // Editor Note Assistant Bottom Sheet
-    if (state.copilot.showEditorSheet && state.activeNote != null) {
-        CopilotBottomSheet(
-            state = state,
-            onToggleIncludeActiveNote = { viewModel.toggleCopilotSheetIncludeActiveNote(it) },
-            onToggleAttachedNote = { viewModel.toggleCopilotSheetAttachedNote(it) },
-            onSetAttachedNotes = { noteIds ->
-                val currentIds = state.copilot.sheetAttachedNoteIds.toSet()
-                val desiredIds = noteIds.toSet()
-                (currentIds - desiredIds).forEach { viewModel.toggleCopilotSheetAttachedNote(it) }
-                (desiredIds - currentIds).forEach { viewModel.toggleCopilotSheetAttachedNote(it) }
+    // Obsidian-style Vault Switcher Sheet
+    if (showVaultSwitcherSheet) {
+        VaultSwitcherSheet(
+            vaults = state.vaults,
+            activeVaultId = state.activeVault?.id,
+            onSelectVault = { vaultId -> viewModel.switchVault(vaultId) },
+            onNewVaultClick = {
+                createVaultFolderUri = null
+                createVaultFolderName = null
+                showCreateVaultDialog = true
             },
-            onRunNoteAction = { action -> viewModel.runCopilotNoteAction(action) },
-            onSuggestLinksAndTags = { viewModel.requestCopilotLinkAndTagSuggestions() },
-            onApplyDraftAction = { mode -> viewModel.applyCopilotDraftAction(mode) },
-            onDismissDraftAction = { viewModel.dismissCopilotDraftAction() },
-            onApplySuggestions = { links, tags, createMissing ->
-                viewModel.applyCopilotSuggestions(links, tags, createMissing)
+            onImportObsidianClick = {
+                pickImportVaultFolderLauncher.launch(null)
             },
-            onDismissSuggestions = { viewModel.dismissCopilotSuggestions() },
-            onSendPrompt = { prompt -> viewModel.sendCopilotChatPrompt(prompt, fromEditorSheet = true) },
-            onStopGeneration = { viewModel.stopCopilotGeneration() },
-            onClearConversation = { viewModel.clearCopilotSheetConversation() },
-            onCitationClick = { title -> viewModel.openOrPromptWikiLink(title) },
-            onSaveReplyAsNote = { markdown -> viewModel.saveCopilotReplyAsNote(markdown) },
-            onSaveConfiguration = { provider, modelName, apiKeyInput ->
-                viewModel.saveCopilotConfiguration(provider, modelName, apiKeyInput)
+            onManageVaultsClick = {
+                viewModel.navigateTo(WorkspaceDestination.VAULTS)
             },
-            onVerifyAndLoadModels = { provider, apiKeyInput, preferredModel ->
-                viewModel.verifyAndLoadAssistantModels(provider, apiKeyInput, preferredModel)
+            onDismiss = { showVaultSwitcherSheet = false }
+        )
+    }
+
+    // Create New Vault Dialog
+    if (showCreateVaultDialog) {
+        CreateVaultDialog(
+            selectedFolderUri = createVaultFolderUri,
+            selectedFolderName = createVaultFolderName,
+            onPickFolder = { pickCreateVaultFolderLauncher.launch(null) },
+            onCreate = { name, mode, seedStarterNotes, folderUri ->
+                showCreateVaultDialog = false
+                createVaultFolderUri = null
+                createVaultFolderName = null
+                viewModel.createVault(
+                    name = name,
+                    storageMode = mode,
+                    seedStarterNotes = seedStarterNotes,
+                    linkedTreeUri = if (mode == com.example.data.storage.VaultStorageMode.LINKED_FOLDER) folderUri else null
+                )
             },
-            onClearKey = { viewModel.clearCopilotApiKey() },
-            onClearError = { viewModel.clearCopilotError() },
-            onCopiedToast = { viewModel.postMessage("Copied Assistant response") },
-            onDismiss = { viewModel.dismissEditorCopilotSheet() }
+            onDismiss = {
+                showCreateVaultDialog = false
+                createVaultFolderUri = null
+                createVaultFolderName = null
+            }
+        )
+    }
+
+    // Obsidian Vault Import Preview / Progress Dialog
+    ObsidianImportPreviewDialog(
+        state = state.vaultImportState,
+        onConfirmImport = { name, linkAndSync ->
+            viewModel.confirmObsidianImport(name, linkAndSync)
+        },
+        onOpenExistingVault = { existingId ->
+            viewModel.switchVault(existingId)
+        },
+        onDismiss = { viewModel.dismissVaultImport() }
+    )
+
+    // Rename Vault Dialog
+    renameVaultTarget?.let { profile ->
+        RenameVaultDialog(
+            profile = profile,
+            onRename = { newName ->
+                renameVaultTarget = null
+                viewModel.renameVault(profile.id, newName)
+            },
+            onDismiss = { renameVaultTarget = null }
+        )
+    }
+
+    // Remove / Delete Vault Confirmation Dialog
+    deleteVaultTarget?.let { profile ->
+        DeleteVaultConfirmDialog(
+            profile = profile,
+            onConfirm = {
+                deleteVaultTarget = null
+                viewModel.removeOrDeleteVault(profile.id)
+            },
+            onDismiss = { deleteVaultTarget = null }
         )
     }
     }

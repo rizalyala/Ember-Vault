@@ -409,7 +409,8 @@ class VaultRepository(
         val oldNorm = note.normalizedTitle
         val oldTitle = note.title
 
-        fileManager.renameNote(note.relativePath, newRelPath)
+        val renamed = fileManager.renameNote(note.relativePath, newRelPath)
+        if (!renamed) return@withContext RenameResult(note, 0)
         val currentContent = fileManager.readNote(newRelPath)
 
         // Update matching H1 if first heading equals old title

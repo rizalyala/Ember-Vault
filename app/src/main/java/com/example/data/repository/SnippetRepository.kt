@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.local.CssSnippetEntity
 import com.example.data.local.VaultDao
 import com.example.data.parser.MarkdownParser
+import com.example.data.storage.SnippetManifestEntry
 import com.example.data.storage.StarterContent
 import com.example.data.storage.VaultFileManager
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,78 @@ class SnippetRepository(
                     )
                 )
             }
+            persistManifest()
+        } else if (fileManager.readSnippetManifest() == null) {
+            // Seed manifest for the migrated default vault so switching away and back keeps toggles
+            persistManifest()
         }
+    }
+
+    suspend fun reloadFromActiveVault(): Int = withContext(Dispatchers.IO) {
+        dao.clearAllSnippets()
+        val manifest = fileManager.readSnippetManifest()
+        val loadedCount = if (manifest != null) {
+            var count = 0
+            manifest.sortedBy { it.sortOrder }.forEachIndexed { idx, entry ->
+                val css = fileManager.readSnippet(entry.fileName)
+                if (css.isNotBlank() || fileManager.listSnippetFiles().any { it.name == entry.fileName }) {
+                    dao.upsertSnippet(
+                        CssSnippetEntity(
+                            id = entry.id,
+                            name = entry.name,
+                            description = entry.description,
+                            fileName = entry.fileName,
+                            cssContent = css,
+                            isEnabled = entry.isEnabled,
+                            sortOrder = idx,
+                            updatedAt = entry.updatedAt
+                        )
+                    )
+                    count++
+                }
+            }
+            count
+        } else {
+            val cssFiles = fileManager.listSnippetFiles()
+            cssFiles.forEachIndexed { idx, file ->
+                val css = runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("")
+                val displayName = file.nameWithoutExtension
+                    .replace(Regex("""[-_]+"""), " ")
+                    .trim()
+                    .replaceFirstChar { it.uppercase() }
+                    .ifBlank { file.nameWithoutExtension }
+                dao.upsertSnippet(
+                    CssSnippetEntity(
+                        id = "snip_${file.nameWithoutExtension}_${idx}",
+                        name = displayName,
+                        description = "Imported CSS snippet",
+                        fileName = file.name,
+                        cssContent = css,
+                        isEnabled = false,
+                        sortOrder = idx,
+                        updatedAt = file.lastModified()
+                    )
+                )
+            }
+            if (cssFiles.isNotEmpty()) persistManifest()
+            cssFiles.size
+        }
+        loadedCount
+    }
+
+    suspend fun persistManifest() = withContext(Dispatchers.IO) {
+        val entries = dao.getAllSnippets().map { s ->
+            SnippetManifestEntry(
+                id = s.id,
+                name = s.name,
+                description = s.description,
+                fileName = s.fileName,
+                isEnabled = s.isEnabled,
+                sortOrder = s.sortOrder,
+                updatedAt = s.updatedAt
+            )
+        }
+        fileManager.writeSnippetManifest(entries)
     }
 
     suspend fun createSnippet(name: String, description: String, cssContent: String): CssSnippetEntity =
@@ -64,6 +136,7 @@ class SnippetRepository(
             )
             fileManager.writeSnippet(entity.fileName, entity.cssContent)
             dao.upsertSnippet(entity)
+            persistManifest()
             entity
         }
 
@@ -71,16 +144,19 @@ class SnippetRepository(
         val updated = snippet.copy(updatedAt = System.currentTimeMillis())
         fileManager.writeSnippet(updated.fileName, updated.cssContent)
         dao.upsertSnippet(updated)
+        persistManifest()
         updated
     }
 
     suspend fun toggleSnippet(snippetId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         dao.setSnippetEnabled(snippetId, enabled, System.currentTimeMillis())
+        persistManifest()
     }
 
     suspend fun deleteSnippet(snippet: CssSnippetEntity) = withContext(Dispatchers.IO) {
         fileManager.deleteSnippet(snippet.fileName)
         dao.deleteSnippetById(snippet.id)
+        persistManifest()
     }
 
     suspend fun duplicateSnippet(snippet: CssSnippetEntity): CssSnippetEntity =
@@ -106,5 +182,6 @@ class SnippetRepository(
                 dao.updateSnippet(item.copy(sortOrder = idx))
             }
         }
+        persistManifest()
     }
 }

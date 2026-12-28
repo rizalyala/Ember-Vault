@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "EmberVault"
+rootProject.name = "Uteku"
 
 include(":app")

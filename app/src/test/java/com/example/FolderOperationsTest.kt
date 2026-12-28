@@ -5,6 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.VaultDatabase
 import com.example.data.repository.VaultRepository
+import com.example.data.storage.SafSyncManager
+import com.example.data.storage.SyncReport
 import com.example.data.storage.TrashManager
 import com.example.data.storage.VaultFileManager
 import kotlinx.coroutines.flow.first
@@ -143,5 +145,43 @@ class FolderOperationsTest {
         assertFalse(fileManager.exists("Temp"))
         assertTrue(vaultRepository.allNotes.first().isEmpty())
         assertEquals(2, trashManager.listTrash().size)
+    }
+
+    @Test
+    fun `saf pending remote deletes persist, clear per path, and reset on unlink`() {
+        val syncManager = SafSyncManager(context, fileManager)
+        syncManager.clearAllRemoteDeletes()
+
+        syncManager.queueRemoteDeletes(listOf("Projects/Old Note.md", "./Drafts/Temp.md"))
+        assertEquals(
+            setOf("Projects/Old Note.md", "Drafts/Temp.md"),
+            syncManager.readPendingRemoteDeletes()
+        )
+
+        syncManager.clearRemoteDeletes(listOf("Drafts/Temp.md"))
+        assertEquals(
+            setOf("Projects/Old Note.md"),
+            syncManager.readPendingRemoteDeletes()
+        )
+
+        syncManager.clearAllRemoteDeletes()
+        assertTrue(syncManager.readPendingRemoteDeletes().isEmpty())
+        assertEquals("1 pushed · 2 deleted", SyncReport(pushed = 1, deletedRemote = 2).summaryLine())
+    }
+
+    @Test
+    fun `renameNote returns unchanged note without creating empty target if source missing`() = runBlocking {
+        val note = vaultRepository.createNote("Original", folderPath = "", initialContent = "# Original\n\nBody.")
+        // Simulate external removal of the underlying markdown file before rename.
+        fileManager.deleteNote(note.relativePath)
+
+        val result = vaultRepository.renameNote(note, "Renamed")
+
+        assertEquals(note, result.note)
+        assertEquals(0, result.updatedLinksCount)
+        assertFalse(fileManager.exists("Renamed.md"))
+        val persisted = database.vaultDao().getNoteById(note.id)!!
+        assertEquals("Original", persisted.title)
+        assertEquals("Original.md", persisted.relativePath)
     }
 }

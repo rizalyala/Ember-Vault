@@ -26,21 +26,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddLink
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Tag
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.copilot.CopilotNoteAction
 import com.example.data.local.BacklinkRow
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
@@ -72,11 +66,8 @@ import com.example.ui.theme.EspressoCard
 import com.example.ui.theme.EspressoHairline
 import com.example.ui.theme.EspressoSidebar
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.OnAmber
 import com.example.ui.theme.ParchmentPrimary
 import com.example.ui.theme.PlusJakartaSansFontFamily
-import com.example.ui.theme.SageContainer
-import com.example.ui.theme.SageSuccess
 import com.example.ui.theme.TaupeSecondary
 import com.example.ui.theme.TerracottaError
 import com.example.ui.theme.UmberMuted
@@ -97,11 +88,6 @@ fun RightContextSidebarContent(
     onOpenOrCreateTitle: (String) -> Unit,
     onConvertUnlinked: (String) -> Unit,
     onSelectTag: (String) -> Unit,
-    onOpenAssistantForNote: () -> Unit,
-    onRunAssistantAction: (CopilotNoteAction) -> Unit,
-    onSuggestLinksAndTags: () -> Unit,
-    onOpenAssistantHub: () -> Unit,
-    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeNote = state.activeNote
@@ -359,22 +345,6 @@ fun RightContextSidebarContent(
                             }
                         }
                     }
-
-                    item { HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f)) }
-
-                    // 4. ASSISTANT FOR THIS NOTE
-                    item(key = "ctx_assistant_note") {
-                        AssistantContextCard(
-                            isReady = state.copilot.config.isReadyToRun,
-                            providerLabel = state.copilot.config.provider.label,
-                            modelName = state.copilot.config.modelName,
-                            isNoteMode = true,
-                            onSummarize = { onRunAssistantAction(CopilotNoteAction.SUMMARIZE) },
-                            onSuggestLinks = onSuggestLinksAndTags,
-                            onOpenAssistant = onOpenAssistantForNote,
-                            onOpenSettings = onOpenSettings
-                        )
-                    }
                 } else {
                     // OVERVIEW CONTEXT MODE (when browsing Notes / Graph / Tags / Settings)
                     item(key = "ctx_vault_pulse") {
@@ -478,21 +448,6 @@ fun RightContextSidebarContent(
                             }
                         }
                     }
-
-                    item { HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f)) }
-
-                    item(key = "ctx_assistant_overview") {
-                        AssistantContextCard(
-                            isReady = state.copilot.config.isReadyToRun,
-                            providerLabel = state.copilot.config.provider.label,
-                            modelName = state.copilot.config.modelName,
-                            isNoteMode = false,
-                            onSummarize = {},
-                            onSuggestLinks = {},
-                            onOpenAssistant = onOpenAssistantHub,
-                            onOpenSettings = onOpenSettings
-                        )
-                    }
                 }
 
                 item { Spacer(Modifier.height(16.dp)) }
@@ -572,106 +527,5 @@ private fun TagContextChip(
             style = MaterialTheme.typography.labelMedium,
             color = AmberGlow
         )
-    }
-}
-
-@Composable
-private fun AssistantContextCard(
-    isReady: Boolean,
-    providerLabel: String,
-    modelName: String,
-    isNoteMode: Boolean,
-    onSummarize: () -> Unit,
-    onSuggestLinks: () -> Unit,
-    onOpenAssistant: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(EspressoCard.copy(alpha = 0.7f))
-            .padding(14.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = AmberPrimary, modifier = Modifier.size(16.dp))
-                Text(
-                    text = "Assistant",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = ParchmentPrimary
-                )
-            }
-            Text(
-                text = if (isReady) providerLabel else "Setup",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isReady) SageSuccess else AmberPrimary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (isReady) SageContainer else AmberContainer)
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
-            )
-        }
-
-        if (isReady) {
-            Text(
-                text = modelName,
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                color = UmberMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (isNoteMode) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = onSummarize,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).testTag("right_ctx_assistant_summarize")
-                    ) {
-                        Icon(Icons.Filled.Summarize, contentDescription = null, tint = AmberPrimary, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Summarize", color = ParchmentPrimary, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onSuggestLinks,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).testTag("right_ctx_assistant_links")
-                    ) {
-                        Icon(Icons.Filled.AddLink, contentDescription = null, tint = CopperSecondary, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Links", color = ParchmentPrimary, maxLines = 1)
-                    }
-                }
-            }
-            Button(
-                onClick = onOpenAssistant,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary, contentColor = OnAmber),
-                modifier = Modifier.fillMaxWidth().testTag("right_ctx_open_assistant")
-            ) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (isNoteMode) "Open Note Assistant" else "Open Assistant")
-            }
-        } else {
-            Text(
-                text = "Add your API key in Settings to summarize and link notes.",
-                style = MaterialTheme.typography.bodySmall,
-                color = TaupeSecondary
-            )
-            Button(
-                onClick = onOpenSettings,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary, contentColor = OnAmber),
-                modifier = Modifier.fillMaxWidth().testTag("right_ctx_assistant_settings")
-            ) {
-                Text("Add API Key")
-            }
-        }
     }
 }

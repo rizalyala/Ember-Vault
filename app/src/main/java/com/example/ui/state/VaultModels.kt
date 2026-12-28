@@ -1,6 +1,5 @@
 package com.example.ui.state
 
-import com.example.data.copilot.CopilotUiState
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
 import com.example.data.local.TagCount
@@ -15,6 +14,8 @@ import com.example.data.storage.SnapshotEntry
 import com.example.data.storage.SyncReport
 import com.example.data.storage.SyncSettings
 import com.example.data.storage.TrashEntry
+import com.example.data.storage.VaultImportState
+import com.example.data.storage.VaultProfile
 
 enum class WorkspaceDestination {
     NOTES,
@@ -24,7 +25,7 @@ enum class WorkspaceDestination {
     SNIPPETS,
     HEALTH,
     TRASH,
-    COPILOT,
+    VAULTS,
     SYNC,
     SETTINGS
 }
@@ -80,7 +81,9 @@ data class VaultUiState(
     val trashItems: List<TrashEntry> = emptyList(),
     val templates: List<TemplateItem> = TemplateResolver.builtInTemplates,
     val pendingSharePayload: SharePayload? = null,
-    val copilot: CopilotUiState = CopilotUiState(),
+    val vaults: List<VaultProfile> = emptyList(),
+    val activeVault: VaultProfile? = null,
+    val vaultImportState: VaultImportState = VaultImportState.Idle,
     val snackbarMessage: String? = null,
     val snackbarUndoTrashEntry: TrashEntry? = null
 )

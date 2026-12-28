@@ -43,12 +43,27 @@ enum class AppThemeMode(val label: String) {
     DARK("Dark")
 }
 
+enum class NoteSortOrder(val label: String) {
+    MODIFIED_DESC("Newest edited"),
+    MODIFIED_ASC("Oldest edited"),
+    TITLE_ASC("Title A–Z"),
+    TITLE_DESC("Title Z–A"),
+    WORD_COUNT_DESC("Longest")
+}
+
+enum class NoteViewMode(val label: String) {
+    LIST("List"),
+    GRID("Grid")
+}
+
 data class AppPreferences(
     val defaultEditorMode: String = "PREVIEW",
     val editorTextScale: EditorTextScale = EditorTextScale.COMFORTABLE,
     val compactNoteRows: Boolean = false,
     val smartListContinuation: Boolean = true,
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val noteSortOrder: NoteSortOrder = NoteSortOrder.MODIFIED_DESC,
+    val noteViewMode: NoteViewMode = NoteViewMode.LIST
 )
 
 class SyncPreferences(private val context: Context) {
@@ -67,6 +82,8 @@ class SyncPreferences(private val context: Context) {
         val COMPACT_NOTE_ROWS = booleanPreferencesKey("compact_note_rows")
         val SMART_LIST_CONTINUATION = booleanPreferencesKey("smart_list_continuation")
         val THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val NOTE_SORT_ORDER = stringPreferencesKey("note_sort_order")
+        val NOTE_VIEW_MODE = stringPreferencesKey("note_view_mode")
     }
 
     val settingsFlow: Flow<SyncSettings> = context.syncDataStore.data.map { prefs ->
@@ -92,12 +109,20 @@ class SyncPreferences(private val context: Context) {
         val themeRaw = prefs[Keys.THEME_MODE] ?: AppThemeMode.SYSTEM.name
         val themeMode = runCatching { AppThemeMode.valueOf(themeRaw) }
             .getOrDefault(AppThemeMode.SYSTEM)
+        val sortRaw = prefs[Keys.NOTE_SORT_ORDER] ?: NoteSortOrder.MODIFIED_DESC.name
+        val sortOrder = runCatching { NoteSortOrder.valueOf(sortRaw) }
+            .getOrDefault(NoteSortOrder.MODIFIED_DESC)
+        val viewRaw = prefs[Keys.NOTE_VIEW_MODE] ?: NoteViewMode.LIST.name
+        val viewMode = runCatching { NoteViewMode.valueOf(viewRaw) }
+            .getOrDefault(NoteViewMode.LIST)
         AppPreferences(
             defaultEditorMode = if (defaultMode == "WRITE") "WRITE" else "PREVIEW",
             editorTextScale = scale,
             compactNoteRows = prefs[Keys.COMPACT_NOTE_ROWS] ?: false,
             smartListContinuation = prefs[Keys.SMART_LIST_CONTINUATION] ?: true,
-            themeMode = themeMode
+            themeMode = themeMode,
+            noteSortOrder = sortOrder,
+            noteViewMode = viewMode
         )
     }
 
@@ -128,6 +153,18 @@ class SyncPreferences(private val context: Context) {
     suspend fun setThemeMode(mode: AppThemeMode) {
         context.syncDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setNoteSortOrder(order: NoteSortOrder) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.NOTE_SORT_ORDER] = order.name
+        }
+    }
+
+    suspend fun setNoteViewMode(mode: NoteViewMode) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.NOTE_VIEW_MODE] = mode.name
         }
     }
 

@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -49,7 +48,6 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tag
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -57,6 +55,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -134,6 +133,7 @@ fun SidebarDrawerContent(
     onRequestDeleteFolder: (String, Int) -> Unit = { _, _ -> },
     onRequestMoveNoteDialog: (NoteEntity) -> Unit = {},
     onRequestDeleteNote: (NoteEntity) -> Unit = {},
+    onOpenVaultSwitcher: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val expandedFolders = remember { mutableStateMapOf<String, Boolean>() }
@@ -243,7 +243,7 @@ fun SidebarDrawerContent(
 
             HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f))
 
-            // 5 Primary Navigation Destinations
+            // 4 Primary Navigation Destinations
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                 DrawerNavItem(
                     label = stringResource(R.string.nav_notes),
@@ -269,14 +269,6 @@ fun SidebarDrawerContent(
                     badge = state.tags.size.takeIf { it > 0 }?.toString(),
                     testTag = "drawer_nav_tags",
                     onClick = { onNavigate(WorkspaceDestination.TAGS) }
-                )
-                DrawerNavItem(
-                    label = stringResource(R.string.nav_copilot),
-                    icon = if (state.destination == WorkspaceDestination.COPILOT) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome,
-                    selected = state.destination == WorkspaceDestination.COPILOT,
-                    badge = if (state.copilot.config.isReadyToRun) null else "Key",
-                    testTag = "drawer_nav_copilot",
-                    onClick = { onNavigate(WorkspaceDestination.COPILOT) }
                 )
                 DrawerNavItem(
                     label = stringResource(R.string.nav_settings),
@@ -382,6 +374,47 @@ fun SidebarDrawerContent(
                 }
             }
 
+            // Fixed Root Drop Zone (outside LazyColumn so dragging never shifts folder rows)
+            val activeDrag = draggingNote
+            AnimatedVisibility(visible = activeDrag != null && activeDrag.folderPath.isNotEmpty()) {
+                val isRootHovered = hoveredDropTarget == ""
+                DisposableEffect(Unit) {
+                    onDispose { rootDropBounds = null }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .height(44.dp)
+                        .onGloballyPositioned { rootDropBounds = it.boundsInRoot() }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isRootHovered) AmberContainer else EspressoCard.copy(alpha = 0.7f)
+                        )
+                        .border(
+                            width = if (isRootHovered) 1.5.dp else 1.dp,
+                            color = if (isRootHovered) AmberPrimary else EspressoHairline,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .testTag("sidebar_root_drop_zone")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                        contentDescription = null,
+                        tint = if (isRootHovered) AmberGlow else TaupeSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Move to root (no folder)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isRootHovered) AmberGlow else TaupeSecondary
+                    )
+                }
+            }
+
             // Collapsible Folder & Note Tree
             LazyColumn(
                 modifier = Modifier
@@ -389,48 +422,6 @@ fun SidebarDrawerContent(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp)
             ) {
-                val activeDrag = draggingNote
-                if (activeDrag != null && activeDrag.folderPath.isNotEmpty()) {
-                    item(key = "root_drop_zone") {
-                        val isRootHovered = hoveredDropTarget == ""
-                        DisposableEffect(Unit) {
-                            onDispose { rootDropBounds = null }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                                .height(44.dp)
-                                .onGloballyPositioned { rootDropBounds = it.boundsInRoot() }
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isRootHovered) AmberContainer else EspressoCard.copy(alpha = 0.7f)
-                                )
-                                .border(
-                                    width = if (isRootHovered) 1.5.dp else 1.dp,
-                                    color = if (isRootHovered) AmberPrimary else EspressoHairline,
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .testTag("sidebar_root_drop_zone")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
-                                contentDescription = null,
-                                tint = if (isRootHovered) AmberGlow else TaupeSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Move to root (no folder)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isRootHovered) AmberGlow else TaupeSecondary
-                            )
-                        }
-                    }
-                }
-
                 val rootNotes = groupedByFolder[""].orEmpty()
                 items(rootNotes, key = { "root_${it.id}" }) { note ->
                     SidebarNoteRow(
@@ -720,6 +711,84 @@ fun SidebarDrawerContent(
                     modifier = Modifier.weight(1f),
                     onClick = { onNavigate(WorkspaceDestination.TRASH) }
                 )
+            }
+
+            // Obsidian-style Active Vault Switcher Footer
+            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.45f))
+            val activeVault = state.activeVault
+            Surface(
+                onClick = onOpenVaultSwitcher,
+                color = EspressoSidebar,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("drawer_vault_switcher_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AmberContainer)
+                    ) {
+                        Text(
+                            text = activeVault?.initials() ?: "UT",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = AmberGlow
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeVault?.name ?: "Uteku",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ParchmentPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (activeVault?.isLinked == true) SageSuccess else UmberMuted.copy(alpha = 0.6f))
+                            )
+                            Text(
+                                text = "${activeVault?.noteCount ?: state.notes.size} note${if ((activeVault?.noteCount ?: state.notes.size) == 1) "" else "s"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = UmberMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (state.vaults.size > 1) {
+                                Text(
+                                    text = "· ${state.vaults.size} vaults",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = UmberMuted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.UnfoldMore,
+                        contentDescription = stringResource(R.string.vault_switcher_cd),
+                        tint = TaupeSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 

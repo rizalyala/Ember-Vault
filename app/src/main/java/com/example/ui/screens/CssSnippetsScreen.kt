@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,7 +47,6 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,8 +56,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -69,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +76,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.CssSnippetEntity
+import com.example.ui.components.FLOATING_TOP_BAR_CONTENT_PADDING
+import com.example.ui.components.FloatingTopBarOverlay
+import com.example.ui.components.rememberFloatingBarScrollController
 import com.example.ui.components.MarkdownPreviewWebView
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGlow
@@ -122,7 +124,6 @@ private val CSS_QUICK_INSERTS = listOf(
     CssQuickInsert("Wikilink", ".wikilink { color: var(--accent-sage); }")
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CssSnippetsScreen(
     snippets: List<CssSnippetEntity>,
@@ -162,81 +163,22 @@ fun CssSnippetsScreen(
     }
 
     val activeSnippets = remember(snippets) { snippets.filter { it.isEnabled } }
+    val listState = rememberLazyListState()
+    val barController = rememberFloatingBarScrollController(listState)
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(EspressoCanvas)
     ) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(
-                        text = "CSS snippets",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontFamily = PlusJakartaSansFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = ParchmentPrimary
-                    )
-                    Text(
-                        text = when (activeSnippets.size) {
-                            0 -> "Default reading theme"
-                            1 -> "1 active snippet"
-                            else -> "${activeSnippets.size} active snippets"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = UmberMuted
-                    )
-                }
-            },
-            navigationIcon = {
-                if (showMenuButton) {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_open_sidebar),
-                            tint = ParchmentPrimary
-                        )
-                    }
-                }
-            },
-            actions = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .padding(end = 12.dp)
-                        .minimumInteractiveComponentSize()
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(AmberContainer)
-                        .clickable { isCreatingNew = true }
-                        .padding(horizontal = 14.dp)
-                        .testTag("add_css_snippet_fab")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "Create CSS snippet",
-                        tint = AmberPrimary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = "New",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = ParchmentPrimary
-                    )
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = EspressoCanvas)
-        )
-
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 720.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 116.dp),
+                    .widthIn(max = 720.dp)
+                    .nestedScroll(barController.nestedScrollConnection),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = FLOATING_TOP_BAR_CONTENT_PADDING, bottom = 116.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Collapsible soft rounded Live Preview card
@@ -346,6 +288,73 @@ fun CssSnippetsScreen(
                 }
             }
         }
+
+        FloatingTopBarOverlay(
+            visible = barController.isVisible,
+            isScrolled = barController.isScrolled,
+            leading = if (showMenuButton) {
+                {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_open_sidebar),
+                            tint = ParchmentPrimary
+                        )
+                    }
+                }
+            } else null,
+            title = {
+                Column(verticalArrangement = Arrangement.Center) {
+                    Text(
+                        text = "CSS snippets",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ParchmentPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when (activeSnippets.size) {
+                            0 -> "Default theme"
+                            1 -> "1 active"
+                            else -> "${activeSnippets.size} active"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = UmberMuted,
+                        maxLines = 1
+                    )
+                }
+            },
+            actions = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(AmberContainer.copy(alpha = 0.9f))
+                        .clickable { isCreatingNew = true }
+                        .padding(horizontal = 14.dp)
+                        .testTag("add_css_snippet_fab")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Create CSS snippet",
+                        tint = AmberPrimary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = "New",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = ParchmentPrimary
+                    )
+                }
+            },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
 
@@ -562,7 +571,6 @@ private fun SnippetCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SnippetEditorPane(
     initial: CssSnippetEntity?,
@@ -612,54 +620,20 @@ private fun SnippetEditorPane(
         cursorColor = AmberPrimary
     )
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(EspressoCanvas)
             .navigationBarsPadding()
             .imePadding()
     ) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = if (initial == null) "New snippet" else "Edit snippet",
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = PlusJakartaSansFontFamily,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = ParchmentPrimary
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ParchmentPrimary)
-                }
-            },
-            actions = {
-                Button(
-                    onClick = { onSave(name.ifBlank { "Custom Snippet" }, description, cssText) },
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary, contentColor = OnAmber),
-                    modifier = Modifier
-                        .padding(end = 10.dp)
-                        .testTag("save_css_snippet_button")
-                ) {
-                    Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Save")
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = EspressoCanvas)
-        )
-
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
                 .widthIn(max = 720.dp)
-                .align(Alignment.CenterHorizontally)
-                .padding(horizontal = 16.dp)
+                .align(Alignment.TopCenter)
+                .padding(start = 16.dp, end = 16.dp, top = FLOATING_TOP_BAR_CONTENT_PADDING, bottom = 10.dp)
         ) {
             // Soft stacked inputs for comfortable typing on phones
             OutlinedTextField(
@@ -748,5 +722,44 @@ private fun SnippetEditorPane(
             )
             Spacer(Modifier.height(6.dp))
         }
+
+        FloatingTopBarOverlay(
+            visible = true,
+            isScrolled = false,
+            leading = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ParchmentPrimary)
+                }
+            },
+            title = {
+                Text(
+                    text = if (initial == null) "New snippet" else "Edit snippet",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = ParchmentPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            actions = {
+                Button(
+                    onClick = { onSave(name.ifBlank { "Custom Snippet" }, description, cssText) },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary, contentColor = OnAmber),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .padding(horizontal = 2.dp)
+                        .testTag("save_css_snippet_button")
+                ) {
+                    Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Save")
+                }
+            },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }

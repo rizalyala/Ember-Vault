@@ -132,4 +132,24 @@ interface VaultDao {
 
     @Query("SELECT COUNT(*) FROM css_snippets")
     suspend fun countSnippets(): Int
+
+    @Query("DELETE FROM note_links")
+    suspend fun clearAllLinks()
+
+    @Query("DELETE FROM note_tags")
+    suspend fun clearAllTags()
+
+    @Query("DELETE FROM notes")
+    suspend fun clearAllNotes()
+
+    @Query("DELETE FROM css_snippets")
+    suspend fun clearAllSnippets()
+
+    @Transaction
+    suspend fun clearIndexTables() {
+        clearAllLinks()
+        clearAllTags()
+        clearAllNotes()
+        clearAllSnippets()
+    }
 }

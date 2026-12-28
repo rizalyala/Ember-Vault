@@ -1,5 +1,5 @@
 {
-  "name": "EmberVault",
+  "name": "Uteku",
   "description": "Local-first Markdown note vault with bidirectional link graph, custom CSS snippet library, and folder sync.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

@@ -12,8 +12,7 @@ enum class SnapshotReason(val label: String) {
     AUTO("Auto"),
     MANUAL("Manual"),
     PRE_SYNC("Pre-Sync"),
-    PRE_ROLLBACK("Pre-Rollback"),
-    PRE_COPILOT("Pre-Assistant")
+    PRE_ROLLBACK("Pre-Rollback")
 }
 
 data class SnapshotEntry(

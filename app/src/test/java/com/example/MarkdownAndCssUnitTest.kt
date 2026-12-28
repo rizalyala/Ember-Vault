@@ -212,4 +212,13 @@ class MarkdownAndCssUnitTest {
             applySmartListEnter(TextFieldValue("> [!NOTE] Info", TextRange(14)), calloutInput).text
         )
     }
+
+    @Test
+    fun `applySmartListEnter returns safely on empty updated text`() {
+        val prev = TextFieldValue("a", TextRange(1))
+        val empty = TextFieldValue("", TextRange(0))
+        val result = applySmartListEnter(prev, empty)
+        assertEquals("", result.text)
+        assertEquals(TextRange(0), result.selection)
+    }
 }
