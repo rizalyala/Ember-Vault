@@ -3,7 +3,6 @@ package com.example
 import com.example.data.export.NotePdfExporter
 import com.example.data.parser.FindReplaceEngine
 import com.example.data.storage.VaultBackupExporter
-import com.example.data.storage.VaultFileManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,11 +50,10 @@ class EditorToolsAndBackupTest {
     }
 
     @Test
-    fun vaultBackupExporter_includesNotesAttachmentsAndSnippets_excludesHiddenTrashAndHistory() {
+    fun vaultBackupExporter_includesNotesAndAttachments_excludesHiddenTrashAndHistory() {
         val tempDir = Files.createTempDirectory("uteku_backup_test").toFile()
         try {
             val vaultRoot = File(tempDir, "vault").apply { mkdirs() }
-            val snippetsRoot = File(vaultRoot, VaultFileManager.SNIPPETS_DIR_NAME).apply { mkdirs() }
 
             File(vaultRoot, "Welcome.md").writeText("# Welcome")
             File(vaultRoot, "Projects/Plan.md").apply {
@@ -66,8 +64,6 @@ class EditorToolsAndBackupTest {
                 parentFile?.mkdirs()
                 writeBytes(byteArrayOf(1, 2, 3, 4))
             }
-            File(snippetsRoot, "serif.css").writeText("p { font-size: 16px; }")
-            File(snippetsRoot, "manifest.json").writeText("[]")
 
             // Should be excluded from archive
             File(vaultRoot, ".trash/deleted.md").apply {
@@ -78,15 +74,18 @@ class EditorToolsAndBackupTest {
                 parentFile?.mkdirs()
                 writeText("history")
             }
+            File(vaultRoot, ".ember_snippets/legacy.css").apply {
+                parentFile?.mkdirs()
+                writeText("p { color: red; }")
+            }
             File(vaultRoot, ".ember_pending_deletes.json").writeText("[]")
 
             val out = ByteArrayOutputStream()
-            val result = VaultBackupExporter.exportVaultToZip(vaultRoot, snippetsRoot, out)
+            val result = VaultBackupExporter.exportVaultToZip(vaultRoot, out)
 
             assertEquals(2, result.noteCount)
             assertEquals(1, result.attachmentCount)
-            assertEquals(1, result.snippetCount)
-            assertEquals(5, result.totalFiles)
+            assertEquals(3, result.totalFiles)
 
             val entries = mutableSetOf<String>()
             ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zip ->
@@ -100,8 +99,7 @@ class EditorToolsAndBackupTest {
             assertTrue(entries.contains("Welcome.md"))
             assertTrue(entries.contains("Projects/Plan.md"))
             assertTrue(entries.contains("attachments/photo.jpg"))
-            assertTrue(entries.contains(".obsidian_snippets/serif.css"))
-            assertTrue(entries.contains(".obsidian_snippets/manifest.json"))
+            assertFalse(entries.any { it.startsWith(".ember_snippets/") })
             assertFalse(entries.any { it.startsWith(".trash/") })
             assertFalse(entries.any { it.startsWith(".history/") })
             assertFalse(entries.any { it.contains("ember_pending_deletes") })

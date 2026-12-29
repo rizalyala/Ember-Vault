@@ -19,7 +19,6 @@ import java.util.Locale
 data class VaultImportResult(
     val notesImported: Int,
     val foldersCreated: Int,
-    val snippetsImported: Int,
     val errors: Int
 )
 
@@ -388,8 +387,7 @@ class SafSyncManager(
 
     /**
      * Scans a user-selected SAF folder (such as an existing Obsidian vault) without modifying it.
-     * Collects markdown notes, folders, CSS files under `.obsidian/snippets/`, and
-     * `.obsidian/appearance.json` enabled snippet names.
+     * Collects markdown notes and folder counts.
      */
     suspend fun scanObsidianVault(treeUri: Uri): VaultScanPreview = withContext(Dispatchers.IO) {
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -399,23 +397,17 @@ class SafSyncManager(
         remoteFolders[""] = rootDocId
         walkRemoteTree(treeUri, rootDocId, "", remoteDocs, remoteFolders)
 
-        val snippetEntries = listObsidianSnippetDocs(treeUri, rootDocId)
-        val enabledNames = readObsidianEnabledSnippets(treeUri, rootDocId)
-
         VaultScanPreview(
             treeUri = treeUri.toString(),
             suggestedName = displayName.ifBlank { "Imported Vault" },
             markdownCount = remoteDocs.size,
-            folderCount = remoteFolders.keys.count { it.isNotEmpty() },
-            cssSnippetFiles = snippetEntries.map { it.first }.sorted(),
-            enabledSnippetNames = enabledNames
+            folderCount = remoteFolders.keys.count { it.isNotEmpty() }
         )
     }
 
     /**
-     * Copies notes, folders, and CSS files under `.obsidian/snippets/` from a SAF folder into
-     * [targetProfile]. Preserves original `.md` modification times and respects
-     * `.obsidian/appearance.json` toggles.
+     * Copies notes and folders from a SAF folder into [targetProfile].
+     * Preserves original `.md` modification times and leaves any `.obsidian/` files untouched.
      */
     suspend fun importObsidianVaultToProfile(
         treeUri: Uri,
@@ -435,7 +427,6 @@ class SafSyncManager(
 
         var foldersCreated = 0
         var notesImported = 0
-        var snippetsImported = 0
         var errors = 0
 
         remoteFolders.keys.filter { it.isNotEmpty() }.sorted().forEach { relFolder ->
@@ -458,48 +449,9 @@ class SafSyncManager(
             }
         }
 
-        val snippetDocs = listObsidianSnippetDocs(treeUri, rootDocId)
-        if (snippetDocs.isNotEmpty()) {
-            onProgress("Importing CSS snippets…")
-            val enabledSet = preview.enabledSnippetNames.map { it.lowercase() }.toSet()
-            val manifestEntries = mutableListOf<SnippetManifestEntry>()
-            snippetDocs.sortedBy { it.first.lowercase() }.forEachIndexed { idx, (fileName, docUri) ->
-                runCatching {
-                    val css = readRemoteText(docUri)
-                    fileManager.writeSnippetFor(targetProfile, fileName, css)
-                    val stem = fileName.removeSuffix(".css").removeSuffix(".CSS")
-                    val displayName = stem
-                        .replace(Regex("""[-_]+"""), " ")
-                        .trim()
-                        .replaceFirstChar { it.uppercase() }
-                        .ifBlank { stem }
-                    val isEnabled = enabledSet.contains(stem.lowercase()) ||
-                        enabledSet.contains(fileName.lowercase())
-                    manifestEntries.add(
-                        SnippetManifestEntry(
-                            id = "obs_${stem}_${idx}",
-                            name = displayName,
-                            description = "Imported from .obsidian/snippets",
-                            fileName = fileName,
-                            isEnabled = isEnabled,
-                            sortOrder = idx,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    )
-                    snippetsImported++
-                }.onFailure {
-                    errors++
-                }
-            }
-            if (manifestEntries.isNotEmpty()) {
-                fileManager.writeSnippetManifest(manifestEntries, targetProfile)
-            }
-        }
-
         VaultImportResult(
             notesImported = notesImported,
             foldersCreated = foldersCreated,
-            snippetsImported = snippetsImported,
             errors = errors
         )
     }
@@ -524,52 +476,6 @@ class SafSyncManager(
                 null
             }
         }.getOrNull()
-    }
-
-    private fun listObsidianSnippetDocs(treeUri: Uri, rootDocId: String): List<Pair<String, Uri>> {
-        val obsidianDir = findChildDoc(treeUri, rootDocId, ".obsidian") ?: return emptyList()
-        if (obsidianDir.second != DocumentsContract.Document.MIME_TYPE_DIR) return emptyList()
-        val snippetsDir = findChildDoc(treeUri, obsidianDir.first, "snippets") ?: return emptyList()
-        if (snippetsDir.second != DocumentsContract.Document.MIME_TYPE_DIR) return emptyList()
-
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, snippetsDir.first)
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE
-        )
-        return runCatching {
-            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                buildList {
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getString(0) ?: continue
-                        val name = cursor.getString(1) ?: continue
-                        val mime = cursor.getString(2).orEmpty()
-                        if (mime != DocumentsContract.Document.MIME_TYPE_DIR && name.endsWith(".css", ignoreCase = true)) {
-                            add(name to DocumentsContract.buildDocumentUriUsingTree(treeUri, id))
-                        }
-                    }
-                }
-            }.orEmpty()
-        }.getOrDefault(emptyList())
-    }
-
-    private fun readObsidianEnabledSnippets(treeUri: Uri, rootDocId: String): Set<String> {
-        val obsidianDir = findChildDoc(treeUri, rootDocId, ".obsidian") ?: return emptySet()
-        if (obsidianDir.second != DocumentsContract.Document.MIME_TYPE_DIR) return emptySet()
-        val appearanceFile = findChildDoc(treeUri, obsidianDir.first, "appearance.json") ?: return emptySet()
-        val appearanceUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, appearanceFile.first)
-        return runCatching {
-            val raw = readRemoteText(appearanceUri)
-            val json = JSONObject(raw)
-            val arr = json.optJSONArray("enabledCssSnippets") ?: return@runCatching emptySet()
-            buildSet {
-                for (i in 0 until arr.length()) {
-                    val value = arr.optString(i).trim()
-                    if (value.isNotEmpty()) add(value)
-                }
-            }
-        }.getOrDefault(emptySet())
     }
 
     private fun walkRemoteTree(

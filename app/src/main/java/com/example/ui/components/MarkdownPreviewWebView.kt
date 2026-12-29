@@ -53,13 +53,13 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.local.CssSnippetEntity
-import com.example.data.parser.CssStyleParser
 import com.example.data.parser.MarkdownParser
-import com.example.data.parser.ResolvedPreviewTheme
+import com.example.ui.theme.DmSansFontFamily
+import com.example.ui.theme.EmberPalette
 import com.example.ui.theme.EmberTheme
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
+import androidx.compose.ui.text.font.FontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -80,16 +80,46 @@ private sealed class MdBlock {
     data object Divider : MdBlock()
 }
 
+private data class PreviewTheme(
+    val bgPrimary: Color,
+    val bgSurface: Color,
+    val bgElevated: Color,
+    val borderSubtle: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    val accentAmber: Color,
+    val accentCopper: Color,
+    val accentSage: Color,
+    val accentTerracotta: Color,
+    val baseFontFamily: FontFamily = DmSansFontFamily,
+    val baseFontSizeSp: Float = 15.5f,
+    val baseLineHeight: Float = 1.62f
+)
+
+private fun EmberPalette.toPreviewTheme(preferredFontSizeSp: Float?): PreviewTheme = PreviewTheme(
+    bgPrimary = canvas,
+    bgSurface = card,
+    bgElevated = elevated,
+    borderSubtle = hairline,
+    textPrimary = inkPrimary,
+    textSecondary = inkSecondary,
+    textMuted = inkMuted,
+    accentAmber = primary,
+    accentCopper = secondary,
+    accentSage = success,
+    accentTerracotta = error,
+    baseFontSizeSp = preferredFontSizeSp ?: 15.5f
+)
+
 /**
- * Pure Jetpack Compose Markdown preview styled dynamically by enabled custom CSS snippets.
- * Replaces Chromium WebView to eliminate renderer process crashes and variations seed errors
- * while providing instant 0ms live previews and full bundled Newsreader/Inter/JetBrains Mono fonts.
+ * Pure Jetpack Compose Markdown preview styled directly by the active app theme palette.
+ * Provides instant live rendering with bundled Newsreader/DM Sans/JetBrains Mono fonts.
  */
 @Composable
 fun MarkdownPreviewWebView(
     markdown: String,
     resolvedNormalizedTitles: Set<String>,
-    enabledSnippets: List<CssSnippetEntity>,
     onWikiLinkClick: (String) -> Unit,
     onTagClick: (String) -> Unit,
     onCheckboxToggle: (Int) -> Unit,
@@ -103,15 +133,8 @@ fun MarkdownPreviewWebView(
     resolveAttachmentFile: (String) -> File? = { null }
 ) {
     val activePalette = EmberTheme.palette
-    val baseTheme = remember(enabledSnippets, activePalette) {
-        CssStyleParser.resolve(enabledSnippets, activePalette)
-    }
-    val theme = remember(baseTheme, preferredFontSizeSp) {
-        if (preferredFontSizeSp != null) {
-            baseTheme.copy(baseFontSizeSp = preferredFontSizeSp)
-        } else {
-            baseTheme
-        }
+    val theme = remember(activePalette, preferredFontSizeSp) {
+        activePalette.toPreviewTheme(preferredFontSizeSp)
     }
     val blocks = remember(markdown, showFrontmatter) {
         parseBlocks(markdown).let { parsed ->
@@ -160,7 +183,7 @@ fun MarkdownPreviewWebView(
 @Composable
 private fun RenderMarkdownBlock(
     block: MdBlock,
-    theme: ResolvedPreviewTheme,
+    theme: PreviewTheme,
     resolvedTitles: Set<String>,
     compactPreview: Boolean,
     onWikiLinkClick: (String) -> Unit,
@@ -206,8 +229,6 @@ private fun RenderMarkdownBlock(
         }
 
         is MdBlock.Heading -> {
-            val tagKey = "h${block.level}"
-            val css = theme.forTag(tagKey)
             val defaultSize = when (block.level) {
                 1 -> 26f
                 2 -> 21f
@@ -220,24 +241,21 @@ private fun RenderMarkdownBlock(
                 3 -> theme.accentAmber
                 else -> theme.textSecondary
             }
-            val borderBottomColor = css.borderBottomColor ?: if (block.level == 1) theme.borderSubtle else null
-            val borderBottomWidth = css.borderBottomWidthDp ?: if (block.level == 1) 1f else 0f
 
             val baseStyle = TextStyle(
-                fontFamily = css.fontFamily ?: PlusJakartaSansFontFamily,
-                fontSize = ((css.fontSizeSp ?: defaultSize) * scale).sp,
-                lineHeight = (((css.fontSizeSp ?: defaultSize) * 1.28f) * scale).sp,
-                fontWeight = css.fontWeight ?: if (block.level <= 2) FontWeight.Bold else FontWeight.SemiBold,
-                fontStyle = css.fontStyle ?: FontStyle.Normal,
-                letterSpacing = (css.letterSpacingSp ?: -0.15f).sp,
-                color = css.color ?: defaultColor,
-                textDecoration = css.textDecoration
+                fontFamily = PlusJakartaSansFontFamily,
+                fontSize = (defaultSize * scale).sp,
+                lineHeight = (defaultSize * 1.28f * scale).sp,
+                fontWeight = if (block.level <= 2) FontWeight.Bold else FontWeight.SemiBold,
+                fontStyle = FontStyle.Normal,
+                letterSpacing = (-0.15f).sp,
+                color = defaultColor
             )
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (block.level == 1) 2.dp else (css.marginVerticalDp ?: 8f).dp)
+                    .padding(top = if (block.level == 1) 2.dp else 8.dp)
             ) {
                 InteractiveInlineText(
                     raw = block.text,
@@ -247,44 +265,42 @@ private fun RenderMarkdownBlock(
                     onWikiLinkClick = onWikiLinkClick,
                     onTagClick = onTagClick
                 )
-                if (borderBottomColor != null && borderBottomWidth > 0f) {
-                    Spacer(Modifier.height((css.paddingVerticalDp ?: 5f).dp))
+                if (block.level == 1) {
+                    Spacer(Modifier.height(5.dp))
                     HorizontalDivider(
-                        thickness = borderBottomWidth.coerceAtMost(3f).dp,
-                        color = borderBottomColor
+                        thickness = 1.dp,
+                        color = theme.borderSubtle
                     )
                 }
             }
         }
 
         is MdBlock.Paragraph -> {
-            val css = theme.forTag("p")
-            val fontSize = ((css.fontSizeSp ?: theme.baseFontSizeSp) * scale).sp
-            val lineHeight = ((css.fontSizeSp ?: theme.baseFontSizeSp) * (css.lineHeightMultiplier ?: theme.baseLineHeight) * scale).sp
+            val fontSize = (theme.baseFontSizeSp * scale).sp
+            val lineHeight = (theme.baseFontSizeSp * theme.baseLineHeight * scale).sp
             InteractiveInlineText(
                 raw = block.text,
                 baseStyle = TextStyle(
-                    fontFamily = css.fontFamily ?: theme.baseFontFamily,
+                    fontFamily = theme.baseFontFamily,
                     fontSize = fontSize,
                     lineHeight = lineHeight,
-                    fontWeight = css.fontWeight ?: FontWeight.Normal,
-                    fontStyle = css.fontStyle ?: FontStyle.Normal,
-                    color = css.color ?: theme.textPrimary
+                    fontWeight = FontWeight.Normal,
+                    fontStyle = FontStyle.Normal,
+                    color = theme.textPrimary
                 ),
                 theme = theme,
                 resolvedTitles = resolvedTitles,
                 onWikiLinkClick = onWikiLinkClick,
                 onTagClick = onTagClick,
-                modifier = Modifier.padding(vertical = ((css.marginVerticalDp ?: 1f) * 0.4f).dp)
+                modifier = Modifier.padding(vertical = 0.4.dp)
             )
         }
 
         is MdBlock.BulletItem -> {
-            val css = theme.forTag("li")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, top = ((css.marginVerticalDp ?: 1f) * 0.3f).dp)
+                    .padding(start = 6.dp, top = 0.3.dp)
             ) {
                 Text(
                     text = "•",
@@ -297,7 +313,7 @@ private fun RenderMarkdownBlock(
                         fontFamily = theme.baseFontFamily,
                         fontSize = (theme.baseFontSizeSp * scale).sp,
                         lineHeight = (theme.baseFontSizeSp * theme.baseLineHeight * scale).sp,
-                        color = css.color ?: theme.textPrimary
+                        color = theme.textPrimary
                     ),
                     theme = theme,
                     resolvedTitles = resolvedTitles,
@@ -387,16 +403,14 @@ private fun RenderMarkdownBlock(
         }
 
         is MdBlock.Quote -> {
-            val css = theme.forTag("blockquote")
-            val barColor = css.borderLeftColor ?: theme.accentCopper
-            val barWidth = (css.borderLeftWidthDp ?: 3f).coerceIn(2f, 6f)
-            val bg = css.backgroundColor ?: theme.bgElevated.copy(alpha = 0.65f)
-            val radius = (css.borderRadiusDp ?: 10f).dp
+            val barColor = theme.accentCopper
+            val barWidth = 3f
+            val radius = 10.dp
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topEnd = radius, bottomEnd = radius))
-                    .background(bg)
+                    .background(theme.bgElevated.copy(alpha = 0.65f))
                     .drawBehind {
                         drawLine(
                             color = barColor,
@@ -405,21 +419,16 @@ private fun RenderMarkdownBlock(
                             strokeWidth = barWidth.dp.toPx()
                         )
                     }
-                    .padding(
-                        start = (css.paddingHorizontalDp ?: 16f).dp,
-                        end = (css.paddingHorizontalDp ?: 14f).dp,
-                        top = (css.paddingVerticalDp ?: 10f).dp,
-                        bottom = (css.paddingVerticalDp ?: 10f).dp
-                    )
+                    .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
             ) {
                 InteractiveInlineText(
                     raw = block.text,
                     baseStyle = TextStyle(
-                        fontFamily = css.fontFamily ?: theme.baseFontFamily,
-                        fontSize = ((css.fontSizeSp ?: theme.baseFontSizeSp) * scale).sp,
-                        lineHeight = ((css.fontSizeSp ?: theme.baseFontSizeSp) * theme.baseLineHeight * scale).sp,
-                        fontStyle = css.fontStyle ?: FontStyle.Normal,
-                        color = css.color ?: theme.textSecondary
+                        fontFamily = theme.baseFontFamily,
+                        fontSize = (theme.baseFontSizeSp * scale).sp,
+                        lineHeight = (theme.baseFontSizeSp * theme.baseLineHeight * scale).sp,
+                        fontStyle = FontStyle.Normal,
+                        color = theme.textSecondary
                     ),
                     theme = theme,
                     resolvedTitles = resolvedTitles,
@@ -430,31 +439,22 @@ private fun RenderMarkdownBlock(
         }
 
         is MdBlock.Callout -> {
-            val css = theme.forTag(".callout")
-            val titleCss = theme.forTag(".callout-title")
-            val defaultAccent = when (block.type) {
+            val barColor = when (block.type) {
                 "tip", "success" -> theme.accentSage
                 "warning", "caution" -> theme.accentCopper
                 "danger", "error" -> theme.accentTerracotta
                 else -> theme.accentAmber
             }
-            val barColor = css.borderLeftColor ?: defaultAccent
-            val barWidth = (css.borderLeftWidthDp ?: 4f).coerceIn(2f, 6f)
-            val bgStart = css.backgroundColor ?: theme.bgSurface
-            val bgEnd = css.gradientEndColor ?: bgStart
-            val shape = RoundedCornerShape((css.borderRadiusDp ?: 10f).dp)
+            val barWidth = 4f
+            val shape = RoundedCornerShape(10.dp)
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(shape)
-                    .background(Brush.linearGradient(listOf(bgStart, bgEnd)))
-                    .border(
-                        width = (css.borderWidthDp ?: 1f).dp,
-                        color = css.borderColor ?: theme.borderSubtle,
-                        shape = shape
-                    )
+                    .background(Brush.linearGradient(listOf(theme.bgSurface, theme.bgSurface)))
+                    .border(width = 1.dp, color = theme.borderSubtle, shape = shape)
                     .drawBehind {
                         drawLine(
                             color = barColor,
@@ -471,8 +471,8 @@ private fun RenderMarkdownBlock(
                         fontFamily = theme.baseFontFamily,
                         fontSize = (11.5f * scale).sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = (titleCss.letterSpacingSp ?: 1.1f).sp,
-                        color = titleCss.color ?: barColor
+                        letterSpacing = 1.1.sp,
+                        color = barColor
                     )
                 )
                 if (block.bodyLines.isNotEmpty()) {
@@ -494,31 +494,23 @@ private fun RenderMarkdownBlock(
         }
 
         is MdBlock.CodeBlock -> {
-            val preCss = theme.forTag("pre")
-            val codeCss = theme.forTag("pre-code", "pre code")
-            val langCss = theme.forTag(".code-lang")
-            val radius = (preCss.borderRadiusDp ?: 10f).dp
-            val pad = (preCss.paddingHorizontalDp ?: 14f).dp
+            val radius = 10.dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(radius))
-                    .background(preCss.backgroundColor ?: theme.bgSurface)
-                    .border(
-                        width = (preCss.borderWidthDp ?: 1f).dp,
-                        color = preCss.borderColor ?: theme.borderSubtle,
-                        shape = RoundedCornerShape(radius)
-                    )
-                    .padding(pad)
+                    .background(theme.bgSurface)
+                    .border(width = 1.dp, color = theme.borderSubtle, shape = RoundedCornerShape(radius))
+                    .padding(14.dp)
             ) {
                 if (block.language.isNotBlank()) {
                     Text(
                         text = block.language.uppercase(Locale.ROOT),
                         style = TextStyle(
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = (langCss.fontSizeSp ?: 10f).sp,
-                            letterSpacing = (langCss.letterSpacingSp ?: 1f).sp,
-                            color = langCss.color ?: theme.textMuted
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp,
+                            color = theme.textMuted
                         ),
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
@@ -526,10 +518,10 @@ private fun RenderMarkdownBlock(
                 Text(
                     text = block.code,
                     style = TextStyle(
-                        fontFamily = codeCss.fontFamily ?: JetBrainsMonoFontFamily,
-                        fontSize = ((codeCss.fontSizeSp ?: preCss.fontSizeSp ?: 12.8f) * scale).sp,
-                        lineHeight = (((codeCss.fontSizeSp ?: 12.8f) * (codeCss.lineHeightMultiplier ?: 1.48f)) * scale).sp,
-                        color = codeCss.color ?: preCss.color ?: theme.textPrimary
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (12.8f * scale).sp,
+                        lineHeight = (12.8f * 1.48f * scale).sp,
+                        color = theme.textPrimary
                     ),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
                 )
@@ -537,66 +529,49 @@ private fun RenderMarkdownBlock(
         }
 
         is MdBlock.Table -> {
-            val tableCss = theme.forTag("table")
-            val thCss = theme.forTag("th")
-            val tdCss = theme.forTag("td")
-            val radius = (tableCss.borderRadiusDp ?: 10f).dp
-            val tableBorderColor = tableCss.borderColor ?: theme.borderSubtle
-            val rowBorderColor = tdCss.borderBottomColor ?: tableBorderColor.copy(alpha = 0.6f)
+            val radius = 10.dp
+            val tableBorderColor = theme.borderSubtle
+            val rowBorderColor = tableBorderColor.copy(alpha = 0.6f)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(radius))
-                    .background(tableCss.backgroundColor ?: theme.bgSurface)
-                    .border(
-                        width = (tableCss.borderWidthDp ?: 1f).dp,
-                        color = tableBorderColor,
-                        shape = RoundedCornerShape(radius)
-                    )
+                    .background(theme.bgSurface)
+                    .border(width = 1.dp, color = tableBorderColor, shape = RoundedCornerShape(radius))
                     .horizontalScroll(rememberScrollState())
             ) {
                 Row(
                     modifier = Modifier
-                        .background(thCss.backgroundColor ?: theme.bgElevated)
-                        .padding(
-                            vertical = (thCss.paddingVerticalDp ?: 9f).dp,
-                            horizontal = (thCss.paddingHorizontalDp ?: 12f).dp
-                        )
+                        .background(theme.bgElevated)
+                        .padding(vertical = 9.dp, horizontal = 12.dp)
                 ) {
                     block.headers.forEach { header ->
                         Text(
                             text = header,
                             style = TextStyle(
-                                fontFamily = thCss.fontFamily ?: theme.baseFontFamily,
-                                fontSize = ((thCss.fontSizeSp ?: tableCss.fontSizeSp ?: 13f) * scale).sp,
-                                fontWeight = thCss.fontWeight ?: FontWeight.SemiBold,
-                                letterSpacing = (thCss.letterSpacingSp ?: 0f).sp,
-                                color = thCss.color ?: theme.accentAmber
+                                fontFamily = theme.baseFontFamily,
+                                fontSize = (13f * scale).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = theme.accentAmber
                             ),
                             modifier = Modifier.width(120.dp).padding(end = 8.dp)
                         )
                     }
                 }
-                HorizontalDivider(
-                    thickness = (thCss.borderBottomWidthDp ?: 1f).coerceAtMost(3f).dp,
-                    color = thCss.borderBottomColor ?: tableBorderColor
-                )
+                HorizontalDivider(thickness = 1.dp, color = tableBorderColor)
                 block.rows.forEachIndexed { rIdx, row ->
                     Row(
                         modifier = Modifier
-                            .background(tdCss.backgroundColor ?: Color.Transparent)
-                            .padding(
-                                vertical = (tdCss.paddingVerticalDp ?: 8f).dp,
-                                horizontal = (tdCss.paddingHorizontalDp ?: 12f).dp
-                            )
+                            .background(Color.Transparent)
+                            .padding(vertical = 8.dp, horizontal = 12.dp)
                     ) {
                         block.headers.indices.forEach { cIdx ->
                             InteractiveInlineText(
                                 raw = row.getOrNull(cIdx).orEmpty(),
                                 baseStyle = TextStyle(
-                                    fontFamily = tdCss.fontFamily ?: theme.baseFontFamily,
-                                    fontSize = ((tdCss.fontSizeSp ?: tableCss.fontSizeSp ?: 12.8f) * scale).sp,
-                                    color = tdCss.color ?: theme.textPrimary
+                                    fontFamily = theme.baseFontFamily,
+                                    fontSize = (12.8f * scale).sp,
+                                    color = theme.textPrimary
                                 ),
                                 theme = theme,
                                 resolvedTitles = resolvedTitles,
@@ -607,10 +582,7 @@ private fun RenderMarkdownBlock(
                         }
                     }
                     if (rIdx < block.rows.lastIndex) {
-                        HorizontalDivider(
-                            thickness = (tdCss.borderBottomWidthDp ?: 1f).coerceAtMost(2f).dp,
-                            color = rowBorderColor
-                        )
+                        HorizontalDivider(thickness = 1.dp, color = rowBorderColor)
                     }
                 }
             }
@@ -626,11 +598,10 @@ private fun RenderMarkdownBlock(
         }
 
         MdBlock.Divider -> {
-            val hrCss = theme.forTag("hr")
             HorizontalDivider(
-                thickness = (hrCss.borderWidthDp ?: 1f).coerceIn(0.5f, 4f).dp,
-                color = hrCss.backgroundColor ?: hrCss.borderColor ?: theme.borderSubtle,
-                modifier = Modifier.padding(vertical = (hrCss.marginVerticalDp ?: 8f).dp)
+                thickness = 1.dp,
+                color = theme.borderSubtle,
+                modifier = Modifier.padding(vertical = 8.dp)
             )
         }
     }
@@ -640,7 +611,7 @@ private fun RenderMarkdownBlock(
 private fun LocalVaultImage(
     target: String,
     caption: String,
-    theme: ResolvedPreviewTheme,
+    theme: PreviewTheme,
     resolveAttachmentFile: (String) -> File?
 ) {
     val file = remember(target) { resolveAttachmentFile(target) }
@@ -731,33 +702,30 @@ private fun decodeSampledBitmap(file: File, maxDimPx: Int): Bitmap? {
 private fun InteractiveInlineText(
     raw: String,
     baseStyle: TextStyle,
-    theme: ResolvedPreviewTheme,
+    theme: PreviewTheme,
     resolvedTitles: Set<String>,
     onWikiLinkClick: (String) -> Unit,
     onTagClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uriHandler = LocalUriHandler.current
-    val wikiCss = theme.forTag(".wikilink")
-    val tagCss = theme.forTag(".tag-pill")
-    val codeCss = theme.forTag("code")
 
     val annotated = remember(raw, resolvedTitles, theme) {
         buildInlineAnnotatedString(
             raw = raw,
             theme = theme,
             resolvedTitles = resolvedTitles,
-            wikiColor = wikiCss.color ?: theme.accentAmber,
-            wikiBg = wikiCss.backgroundColor ?: (wikiCss.color ?: theme.accentAmber).copy(alpha = 0.13f),
-            wikiDecoration = wikiCss.textDecoration ?: TextDecoration.Underline,
-            wikiWeight = wikiCss.fontWeight ?: FontWeight.Medium,
-            tagColor = tagCss.color ?: theme.accentCopper,
-            tagBg = tagCss.backgroundColor ?: (tagCss.color ?: theme.accentCopper).copy(alpha = 0.14f),
-            tagWeight = tagCss.fontWeight ?: FontWeight.Medium,
-            tagFontSize = tagCss.fontSizeSp?.sp,
-            codeColor = codeCss.color ?: theme.accentAmber,
-            codeBg = codeCss.backgroundColor ?: theme.bgElevated,
-            codeFontSize = codeCss.fontSizeSp?.sp ?: 13.sp
+            wikiColor = theme.accentAmber,
+            wikiBg = theme.accentAmber.copy(alpha = 0.13f),
+            wikiDecoration = TextDecoration.Underline,
+            wikiWeight = FontWeight.Medium,
+            tagColor = theme.accentCopper,
+            tagBg = theme.accentCopper.copy(alpha = 0.14f),
+            tagWeight = FontWeight.Medium,
+            tagFontSize = null,
+            codeColor = theme.accentAmber,
+            codeBg = theme.bgElevated,
+            codeFontSize = 13.sp
         )
     }
 
@@ -779,7 +747,7 @@ private fun InteractiveInlineText(
 
 private fun buildInlineAnnotatedString(
     raw: String,
-    theme: ResolvedPreviewTheme,
+    theme: PreviewTheme,
     resolvedTitles: Set<String>,
     wikiColor: Color,
     wikiBg: Color,

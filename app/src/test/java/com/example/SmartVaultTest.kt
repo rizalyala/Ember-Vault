@@ -59,7 +59,6 @@ class SmartVaultTest {
 
     private fun clearVaultDirs() {
         File(context.filesDir, "vault").deleteRecursively()
-        File(context.filesDir, "snippets").deleteRecursively()
     }
 
     @Test

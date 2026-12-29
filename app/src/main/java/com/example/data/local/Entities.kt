@@ -52,18 +52,6 @@ data class NoteTagEntity(
     val tag: String
 )
 
-@Entity(tableName = "css_snippets")
-data class CssSnippetEntity(
-    @PrimaryKey val id: String,
-    val name: String,
-    val description: String,
-    val fileName: String,
-    val cssContent: String,
-    val isEnabled: Boolean,
-    val sortOrder: Int,
-    val updatedAt: Long
-)
-
 data class TagCount(
     val tag: String,
     val count: Int

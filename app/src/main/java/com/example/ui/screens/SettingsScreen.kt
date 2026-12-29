@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.ViewSidebar
@@ -105,7 +104,6 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     state: VaultUiState,
-    activeSnippetsCount: Int,
     showMenuButton: Boolean,
     isRightSidebarOpen: Boolean,
     onOpenDrawer: () -> Unit,
@@ -124,7 +122,6 @@ fun SettingsScreen(
     onRunSyncNow: () -> Unit,
     // Tucked tools & maintenance
     onOpenVaults: () -> Unit,
-    onOpenSnippets: () -> Unit,
     onOpenVaultHealth: () -> Unit,
     onOpenTrash: () -> Unit,
     onImportMarkdown: () -> Unit,
@@ -435,16 +432,6 @@ fun SettingsScreen(
                                 badge = state.vaults.size.takeIf { it > 1 }?.toString(),
                                 testTag = "settings_nav_vaults",
                                 onClick = onOpenVaults
-                            )
-                            HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f), modifier = Modifier.padding(horizontal = 16.dp))
-                            SettingsNavActionRow(
-                                icon = Icons.Filled.Palette,
-                                iconTint = AmberPrimary,
-                                title = "CSS snippets",
-                                subtitle = if (activeSnippetsCount > 0) "$activeSnippetsCount active" else "Default reading theme",
-                                badge = activeSnippetsCount.takeIf { it > 0 }?.toString(),
-                                testTag = "settings_nav_snippets",
-                                onClick = onOpenSnippets
                             )
                             HorizontalDivider(color = EspressoHairline.copy(alpha = 0.4f), modifier = Modifier.padding(horizontal = 16.dp))
                             SettingsNavActionRow(

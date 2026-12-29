@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -110,7 +111,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.BacklinkRow
-import com.example.data.local.CssSnippetEntity
 import com.example.data.local.NoteLinkEntity
 import com.example.data.parser.FindReplaceEngine
 import com.example.data.parser.FrontmatterCodec
@@ -158,7 +158,6 @@ fun NoteEditorScreen(
     state: VaultUiState,
     outgoingLinks: List<NoteLinkEntity>,
     backlinks: List<BacklinkRow>,
-    enabledSnippets: List<CssSnippetEntity>,
     isWideScreen: Boolean,
     isRightSidebarOpen: Boolean = false,
     onBack: () -> Unit,
@@ -223,6 +222,16 @@ fun NoteEditorScreen(
     var lastEmittedContent by remember(activeNote.id) { mutableStateOf(state.activeNoteContent) }
     var propertiesExpanded by remember(activeNote.id) { mutableStateOf(true) }
     var showAddPropertyCreator by remember(activeNote.id) { mutableStateOf(false) }
+    var isRawYamlMode by remember(activeNote.id) { mutableStateOf(false) }
+    var rawYamlDraft by remember(activeNote.id) {
+        mutableStateOf(
+            FrontmatterCodec.serializeFrontmatterBlock(
+                initialParsed.properties,
+                initialParsed.rawExtras
+            )
+        )
+    }
+    var rawYamlError by remember(activeNote.id) { mutableStateOf<String?>(null) }
 
     // Keep cursor selection synced nicely while avoiding clobbering mid-typing
     var textFieldValue by remember(activeNote.id) {
@@ -250,6 +259,13 @@ fun NoteEditorScreen(
         onContentChange(serialized)
     }
 
+    fun syncYamlDraftFrom(nextProps: List<NoteProperty>, nextExtras: List<String>) {
+        if (!isRawYamlMode) {
+            rawYamlDraft = FrontmatterCodec.serializeFrontmatterBlock(nextProps, nextExtras)
+            rawYamlError = null
+        }
+    }
+
     fun addProperty(key: String, type: PropertyType) {
         val cleanKey = FrontmatterCodec.sanitizeKey(key)
         if (cleanKey.isEmpty()) return
@@ -257,19 +273,66 @@ fun NoteEditorScreen(
         val nextProps = properties + NoteProperty(key = cleanKey, type = type)
         properties = nextProps
         propertiesExpanded = true
+        syncYamlDraftFrom(nextProps, rawExtras)
         emitDocument(nextProps, rawExtras, textFieldValue.text)
     }
 
     fun updateProperty(updatedProp: NoteProperty) {
         val nextProps = properties.map { if (it.id == updatedProp.id) updatedProp else it }
         properties = nextProps
+        syncYamlDraftFrom(nextProps, rawExtras)
         emitDocument(nextProps, rawExtras, textFieldValue.text)
+    }
+
+    fun reorderProperties(reordered: List<NoteProperty>) {
+        properties = reordered
+        syncYamlDraftFrom(reordered, rawExtras)
+        emitDocument(reordered, rawExtras, textFieldValue.text)
     }
 
     fun deleteProperty(propertyId: String) {
         val nextProps = properties.filterNot { it.id == propertyId }
         properties = nextProps
+        syncYamlDraftFrom(nextProps, rawExtras)
         emitDocument(nextProps, rawExtras, textFieldValue.text)
+    }
+
+    fun toggleRawYamlMode() {
+        if (isRawYamlMode) {
+            val parsed = FrontmatterCodec.parseFrontmatterBlock(rawYamlDraft)
+            if (parsed.errorMessage == null) {
+                rawYamlError = null
+                properties = parsed.properties
+                rawExtras = parsed.rawExtras
+                isRawYamlMode = false
+                emitDocument(parsed.properties, parsed.rawExtras, textFieldValue.text)
+            } else {
+                rawYamlError = parsed.errorMessage
+            }
+        } else {
+            rawYamlDraft = FrontmatterCodec.serializeFrontmatterBlock(properties, rawExtras)
+            rawYamlError = null
+            isRawYamlMode = true
+            propertiesExpanded = true
+        }
+    }
+
+    fun handleRawYamlDraftChange(updatedDraft: String) {
+        rawYamlDraft = updatedDraft
+        val parsed = FrontmatterCodec.parseFrontmatterBlock(updatedDraft)
+        if (parsed.errorMessage == null) {
+            rawYamlError = null
+            properties = parsed.properties
+            rawExtras = parsed.rawExtras
+            emitDocument(parsed.properties, parsed.rawExtras, textFieldValue.text)
+        } else {
+            rawYamlError = parsed.errorMessage
+        }
+    }
+
+    fun revertRawYaml() {
+        rawYamlDraft = FrontmatterCodec.serializeFrontmatterBlock(properties, rawExtras)
+        rawYamlError = null
     }
 
     fun pushUndoSnapshot(snapshot: TextFieldValue, force: Boolean = false) {
@@ -368,6 +431,10 @@ fun NoteEditorScreen(
         rawExtras = parsed.rawExtras
         bodyStartOffset = parsed.bodyStartOffset
         lastEmittedContent = state.activeNoteContent
+        if (!isRawYamlMode) {
+            rawYamlDraft = FrontmatterCodec.serializeFrontmatterBlock(parsed.properties, parsed.rawExtras)
+            rawYamlError = null
+        }
         if (parsed.body != textFieldValue.text) {
             val safeCursor = textFieldValue.selection.end.coerceIn(0, parsed.body.length)
             textFieldValue = textFieldValue.copy(
@@ -628,7 +695,7 @@ fun NoteEditorScreen(
 
     val editorFontSp = state.appPreferences.editorTextScale.editorSp
     val previewFontSp = state.appPreferences.editorTextScale.previewSp
-    val showProperties = properties.isNotEmpty() || showAddPropertyCreator
+    val showProperties = properties.isNotEmpty() || showAddPropertyCreator || isRawYamlMode
     val totalLinks = backlinks.size + outgoingLinks.size
     val writeBottomPad = if (state.editorMode != EditorMode.PREVIEW) FLOATING_EDITOR_BOTTOM_CONTENT_PADDING else 48.dp
 
@@ -638,7 +705,7 @@ fun NoteEditorScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 300.dp)
+                .heightIn(max = 380.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             PropertiesPanel(
@@ -646,12 +713,19 @@ fun NoteEditorScreen(
                 expanded = propertiesExpanded,
                 showAddCreator = showAddPropertyCreator,
                 isPreviewMode = isPreviewMode,
-                suggestedKeys = FrontmatterCodec.builtInSuggestedKeys,
+                isRawYamlMode = isRawYamlMode,
+                rawYamlDraft = rawYamlDraft,
+                rawYamlError = rawYamlError,
+                propertyCatalog = state.propertyCatalog,
                 existingVaultTags = existingVaultTags,
                 onToggleExpanded = { propertiesExpanded = !propertiesExpanded },
                 onShowAddCreatorChange = { showAddPropertyCreator = it },
+                onToggleRawYamlMode = ::toggleRawYamlMode,
+                onRawYamlDraftChange = ::handleRawYamlDraftChange,
+                onRevertRawYaml = ::revertRawYaml,
                 onAddProperty = ::addProperty,
                 onUpdateProperty = ::updateProperty,
+                onReorderProperties = ::reorderProperties,
                 onDeleteProperty = ::deleteProperty,
                 onTagClick = onTagClick
             )
@@ -700,7 +774,6 @@ fun NoteEditorScreen(
                             MarkdownPreviewWebView(
                                 markdown = textFieldValue.text,
                                 resolvedNormalizedTitles = resolvedNormalizedTitles,
-                                enabledSnippets = enabledSnippets,
                                 preferredFontSizeSp = previewFontSp,
                                 showFrontmatter = false,
                                 scrollState = previewScrollState,
@@ -735,7 +808,6 @@ fun NoteEditorScreen(
                                 MarkdownPreviewWebView(
                                     markdown = textFieldValue.text,
                                     resolvedNormalizedTitles = resolvedNormalizedTitles,
-                                    enabledSnippets = enabledSnippets,
                                     preferredFontSizeSp = previewFontSp,
                                     showFrontmatter = false,
                                     scrollState = previewScrollState,
@@ -870,6 +942,24 @@ fun NoteEditorScreen(
                             },
                             modifier = Modifier.testTag("editor_menu_add_property")
                         )
+                        if (isWideScreen) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (state.editorMode == EditorMode.SPLIT) "Exit split view" else "Split view",
+                                        color = if (state.editorMode == EditorMode.SPLIT) AmberPrimary else ParchmentPrimary
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Filled.ViewSidebar, null, tint = AmberPrimary) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onModeChange(
+                                        if (state.editorMode == EditorMode.SPLIT) EditorMode.WRITE else EditorMode.SPLIT
+                                    )
+                                },
+                                modifier = Modifier.testTag("editor_menu_split_view")
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Outline", color = ParchmentPrimary) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, null, tint = AmberPrimary) },
@@ -971,32 +1061,69 @@ fun NoteEditorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    FloatingPillSurface(shadowElevation = 3.dp) {
-                        Row(
-                            modifier = Modifier.padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    val isWriteMode = state.editorMode == EditorMode.WRITE
+                    val isSplitMode = state.editorMode == EditorMode.SPLIT
+                    val activePalette = EmberTheme.palette
+                    FloatingPillSurface(
+                        shape = CircleShape,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val nextMode = when (state.editorMode) {
+                                    EditorMode.WRITE -> EditorMode.PREVIEW
+                                    EditorMode.PREVIEW -> EditorMode.WRITE
+                                    EditorMode.SPLIT -> EditorMode.WRITE
+                                }
+                                onModeChange(nextMode)
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("editor_mode_toggle")
                         ) {
-                            ModePillButton(
-                                label = stringResource(R.string.mode_write),
-                                icon = Icons.Filled.Edit,
-                                selected = state.editorMode == EditorMode.WRITE,
-                                testTag = "editor_mode_write",
-                                onClick = { onModeChange(EditorMode.WRITE) }
-                            )
-                            ModePillButton(
-                                label = stringResource(R.string.mode_preview),
-                                icon = Icons.Filled.Visibility,
-                                selected = state.editorMode == EditorMode.PREVIEW,
-                                testTag = "editor_mode_preview",
-                                onClick = { onModeChange(EditorMode.PREVIEW) }
-                            )
-                            if (isWideScreen) {
-                                ModePillButton(
-                                    label = stringResource(R.string.mode_split),
-                                    icon = Icons.Filled.Title,
-                                    selected = state.editorMode == EditorMode.SPLIT,
-                                    testTag = "editor_mode_split",
-                                    onClick = { onModeChange(EditorMode.SPLIT) }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Crossfade(
+                                    targetState = state.editorMode,
+                                    label = "editor_mode_icon"
+                                ) { mode ->
+                                    Icon(
+                                        imageVector = when (mode) {
+                                            EditorMode.WRITE -> Icons.Filled.Edit
+                                            EditorMode.PREVIEW -> Icons.Filled.Visibility
+                                            EditorMode.SPLIT -> Icons.Filled.ViewSidebar
+                                        },
+                                        contentDescription = when (mode) {
+                                            EditorMode.WRITE -> "Write mode active. Switch to read mode"
+                                            EditorMode.PREVIEW -> "Read mode active. Switch to write mode"
+                                            EditorMode.SPLIT -> "Split mode active. Switch to write mode"
+                                        },
+                                        tint = when {
+                                            mode == EditorMode.WRITE -> activePalette.primary
+                                            mode == EditorMode.SPLIT -> activePalette.primary
+                                            else -> activePalette.inkSecondary
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(activePalette.elevated)
+                                        .padding(1.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isWriteMode -> activePalette.primary
+                                                isSplitMode -> activePalette.success
+                                                else -> activePalette.secondary
+                                            }
+                                        )
                                 )
                             }
                         }
@@ -1012,7 +1139,7 @@ fun NoteEditorScreen(
                         ) {
                             IconButton(
                                 onClick = {
-                                    if (properties.isEmpty()) {
+                                    if (properties.isEmpty() && !isRawYamlMode) {
                                         propertiesExpanded = true
                                         showAddPropertyCreator = !showAddPropertyCreator
                                     } else {
@@ -1023,8 +1150,8 @@ fun NoteEditorScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Tune,
-                                    contentDescription = if (properties.isEmpty()) "Add property" else "Toggle properties",
-                                    tint = if (properties.isNotEmpty() || showAddPropertyCreator) AmberPrimary else TaupeSecondary,
+                                    contentDescription = if (properties.isEmpty() && !isRawYamlMode) "Add property" else "Toggle properties",
+                                    tint = if (properties.isNotEmpty() || showAddPropertyCreator || isRawYamlMode) AmberPrimary else TaupeSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1530,40 +1657,6 @@ private fun WritePane(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("markdown_editor_input")
-        )
-    }
-}
-
-@Composable
-private fun ModePillButton(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .height(34.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) AmberPrimary else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp)
-            .testTag(testTag)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (selected) OnAmber else TaupeSecondary,
-            modifier = Modifier.size(15.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (selected) OnAmber else TaupeSecondary
         )
     }
 }

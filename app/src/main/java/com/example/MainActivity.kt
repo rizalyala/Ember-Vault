@@ -64,6 +64,7 @@ import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.CreateVaultDialog
 import com.example.ui.components.DeleteFolderChoiceDialog
 import com.example.ui.components.DeleteVaultConfirmDialog
+import com.example.ui.components.MoveDestinationPickerDialog
 import com.example.ui.components.MoveNoteToFolderDialog
 import com.example.ui.components.NestedFloatingActionButton
 import com.example.ui.components.ObsidianImportPreviewDialog
@@ -74,7 +75,6 @@ import com.example.ui.components.RightContextSidebarContent
 import com.example.ui.components.SidebarDrawerContent
 import com.example.ui.components.TextPromptDialog
 import com.example.ui.components.VaultSwitcherSheet
-import com.example.ui.screens.CssSnippetsScreen
 import com.example.ui.screens.GraphViewScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesOverviewScreen
@@ -132,8 +132,6 @@ class MainActivity : ComponentActivity() {
 private fun EmberVaultApp(viewModel: VaultViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val allLinks by viewModel.allLinks.collectAsStateWithLifecycle()
-    val allSnippets by viewModel.allSnippets.collectAsStateWithLifecycle()
-    val enabledSnippets by viewModel.enabledSnippets.collectAsStateWithLifecycle()
     val activeOutgoing by viewModel.activeOutgoingLinks.collectAsStateWithLifecycle()
     val activeBacklinks by viewModel.activeBacklinks.collectAsStateWithLifecycle()
 
@@ -144,6 +142,12 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
     var showNewNoteDialog by remember { mutableStateOf(false) }
     var newNoteTargetFolder by remember { mutableStateOf<String?>(null) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var newSubfolderParent by remember { mutableStateOf<String?>(null) }
+    var moveFolderTarget by remember { mutableStateOf<String?>(null) }
+    var batchMoveNoteIds by remember { mutableStateOf<Set<String>?>(null) }
+    var batchDeleteNoteIds by remember { mutableStateOf<Set<String>?>(null) }
+    var folderExpandRequest by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var clearSelectionToken by remember { mutableStateOf(0L) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var renameFolderTarget by remember { mutableStateOf<String?>(null) }
@@ -315,10 +319,21 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                 onMoveNoteToFolder = { note, targetFolder ->
                     viewModel.moveNoteToFolder(note, targetFolder)
                 },
+                onMoveFolderToParent = { sourceFolder, targetParent ->
+                    viewModel.moveFolder(sourceFolder, targetParent)
+                },
                 onRequestNewNoteInFolder = { folder ->
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
                     newNoteTargetFolder = folder
                     showNewNoteDialog = true
+                },
+                onRequestNewSubfolder = { parentFolder ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    newSubfolderParent = parentFolder
+                },
+                onRequestMoveFolderDialog = { folder ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    moveFolderTarget = folder
                 },
                 onRequestRenameFolder = { folder ->
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
@@ -332,14 +347,27 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
                     moveNoteTarget = note
                 },
+                onDuplicateNote = { note ->
+                    viewModel.duplicateNote(note)
+                },
                 onRequestDeleteNote = { note ->
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
                     deleteNoteTarget = note
                 },
+                onRequestBatchMoveNotes = { noteIds ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    batchMoveNoteIds = noteIds
+                },
+                onRequestBatchDeleteNotes = { noteIds ->
+                    if (!isExpandedWidth) scope.launch { drawerState.close() }
+                    batchDeleteNoteIds = noteIds
+                },
                 onOpenVaultSwitcher = {
                     if (!isExpandedWidth) scope.launch { drawerState.close() }
                     showVaultSwitcherSheet = true
-                }
+                },
+                folderExpandRequest = folderExpandRequest,
+                clearSelectionToken = clearSelectionToken
             )
         }
 
@@ -347,7 +375,6 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             RightContextSidebarContent(
                 state = state,
                 allLinks = allLinks,
-                activeSnippetsCount = enabledSnippets.size,
                 outgoingLinks = activeOutgoing,
                 backlinks = activeBacklinks,
                 unlinkedMentions = state.unlinkedMentions,
@@ -446,7 +473,6 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                     state = state,
                                     outgoingLinks = activeOutgoing,
                                     backlinks = activeBacklinks,
-                                    enabledSnippets = enabledSnippets,
                                     isWideScreen = isExpandedWidth,
                                     isRightSidebarOpen = state.isRightSidebarOpen,
                                     onBack = { viewModel.navigateBack() },
@@ -522,20 +548,6 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                 )
                             }
 
-                            WorkspaceDestination.SNIPPETS -> {
-                                CssSnippetsScreen(
-                                    snippets = allSnippets,
-                                    showMenuButton = showMenu,
-                                    onOpenDrawer = openDrawer,
-                                    onToggleSnippet = { snippet, enabled -> viewModel.toggleSnippet(snippet, enabled) },
-                                    onCreateSnippet = { name, desc, css -> viewModel.createSnippet(name, desc, css) },
-                                    onSaveSnippet = { viewModel.saveSnippet(it) },
-                                    onDuplicateSnippet = { viewModel.duplicateSnippet(it) },
-                                    onDeleteSnippet = { viewModel.deleteSnippet(it) },
-                                    onMoveSnippet = { snippet, up -> viewModel.moveSnippet(snippet, up) }
-                                )
-                            }
-
                             WorkspaceDestination.HEALTH -> {
                                 VaultHealthScreen(
                                     state = state,
@@ -599,7 +611,6 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                             WorkspaceDestination.SYNC -> {
                                 SettingsScreen(
                                     state = state,
-                                    activeSnippetsCount = enabledSnippets.size,
                                     showMenuButton = showMenu,
                                     isRightSidebarOpen = state.isRightSidebarOpen,
                                     onOpenDrawer = openDrawer,
@@ -615,7 +626,6 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                     onToggleAutoSync = { viewModel.setAutoSyncEnabled(it) },
                                     onRunSyncNow = { viewModel.runFolderSync() },
                                     onOpenVaults = { viewModel.navigateTo(WorkspaceDestination.VAULTS) },
-                                    onOpenSnippets = { viewModel.navigateTo(WorkspaceDestination.SNIPPETS) },
                                     onOpenVaultHealth = { viewModel.navigateTo(WorkspaceDestination.HEALTH) },
                                     onOpenTrash = { viewModel.navigateTo(WorkspaceDestination.TRASH) },
                                     onImportMarkdown = {
@@ -752,8 +762,84 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             onConfirm = { path, _ ->
                 showNewFolderDialog = false
                 viewModel.createFolder(path)
+                folderExpandRequest = path to System.currentTimeMillis()
             },
             onDismiss = { showNewFolderDialog = false }
+        )
+    }
+
+    // New Subfolder Dialog (scoped inside chosen parent)
+    newSubfolderParent?.let { parentPath ->
+        TextPromptDialog(
+            title = "New Subfolder",
+            label = "Subfolder Name",
+            confirmText = "Create",
+            supportingNote = "Created inside \"$parentPath\".",
+            onConfirm = { childName, _ ->
+                newSubfolderParent = null
+                viewModel.createSubfolder(parentPath, childName)
+                folderExpandRequest = parentPath to System.currentTimeMillis()
+            },
+            onDismiss = { newSubfolderParent = null }
+        )
+    }
+
+    // Move Folder Dialog (hierarchical picker with cycle protection)
+    moveFolderTarget?.let { folderPath ->
+        val currentParent = com.example.data.storage.FolderTreeEngine.parentPath(folderPath)
+        val folderName = com.example.data.storage.FolderTreeEngine.leafName(folderPath)
+        MoveDestinationPickerDialog(
+            title = "Move folder",
+            subtitle = "Choose a destination for \"$folderName\"",
+            currentFolderPath = currentParent,
+            folders = state.folders,
+            blockedSubtreePath = folderPath,
+            onSelectFolder = { destinationParent ->
+                moveFolderTarget = null
+                viewModel.moveFolder(folderPath, destinationParent)
+                if (destinationParent.isNotEmpty()) {
+                    folderExpandRequest = destinationParent to System.currentTimeMillis()
+                }
+            },
+            onDismiss = { moveFolderTarget = null }
+        )
+    }
+
+    // Batch Move Notes Dialog
+    batchMoveNoteIds?.let { ids ->
+        val count = ids.size
+        MoveDestinationPickerDialog(
+            title = "Move $count note${if (count == 1) "" else "s"}",
+            subtitle = "Choose a destination folder for the selected notes.",
+            currentFolderPath = "__none__",
+            folders = state.folders,
+            blockedSubtreePath = null,
+            onSelectFolder = { destination ->
+                batchMoveNoteIds = null
+                clearSelectionToken = System.currentTimeMillis()
+                viewModel.batchMoveNotes(ids, destination)
+                if (destination.isNotEmpty()) {
+                    folderExpandRequest = destination to System.currentTimeMillis()
+                }
+            },
+            onDismiss = { batchMoveNoteIds = null }
+        )
+    }
+
+    // Batch Delete Notes Confirmation Dialog
+    batchDeleteNoteIds?.let { ids ->
+        val count = ids.size
+        ConfirmActionDialog(
+            title = "Move $count note${if (count == 1) "" else "s"} to Trash?",
+            message = "You can restore trashed notes for 30 days before automatic cleanup.",
+            confirmText = "Move to Trash",
+            isDestructive = true,
+            onConfirm = {
+                batchDeleteNoteIds = null
+                clearSelectionToken = System.currentTimeMillis()
+                viewModel.batchDeleteNotes(ids)
+            },
+            onDismiss = { batchDeleteNoteIds = null }
         )
     }
 
@@ -889,7 +975,6 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             onCreateNoteWithTitle = { title -> viewModel.createNote(title) },
             onOpenGraph = { viewModel.navigateTo(WorkspaceDestination.GRAPH) },
             onOpenDailyNote = { viewModel.openDailyNote() },
-            onOpenSnippets = { viewModel.navigateTo(WorkspaceDestination.SNIPPETS) },
             onOpenSync = { viewModel.navigateTo(WorkspaceDestination.SETTINGS) },
             onDismiss = { viewModel.closeQuickSwitcher() }
         )

@@ -8,13 +8,12 @@ import java.util.zip.ZipOutputStream
 data class BackupExportResult(
     val noteCount: Int,
     val attachmentCount: Int,
-    val snippetCount: Int,
     val totalFiles: Int
 )
 
 /**
  * Pure JVM ZIP exporter for a single vault.
- * Includes Markdown notes, folders, local attachments, and CSS snippets + manifest.json,
+ * Includes Markdown notes, folders, and local attachments,
  * while excluding `.trash`, `.history`, and temporary sync metadata.
  */
 object VaultBackupExporter {
@@ -23,12 +22,10 @@ object VaultBackupExporter {
 
     fun exportVaultToZip(
         vaultRoot: File,
-        snippetsRoot: File,
         outputStream: OutputStream
     ): BackupExportResult {
         var noteCount = 0
         var attachmentCount = 0
-        var snippetCount = 0
         var totalFiles = 0
         val writtenEntries = mutableSetOf<String>()
 
@@ -38,9 +35,7 @@ object VaultBackupExporter {
                 vaultRoot.walkTopDown()
                     .onEnter { dir ->
                         if (dir == vaultRoot) return@onEnter true
-                        val name = dir.name
-                        // Skip Trash, History, and hidden snippet folder (we add snippetsRoot explicitly)
-                        name !in EXCLUDED_ROOT_DOT_DIRS && name != VaultFileManager.SNIPPETS_DIR_NAME
+                        dir.name !in EXCLUDED_ROOT_DOT_DIRS && dir.name != ".ember_snippets"
                     }
                     .filter { it.isFile && !it.name.startsWith(".ember_pending_deletes") }
                     .sortedBy { it.relativeTo(vaultRoot).path.lowercase() }
@@ -56,30 +51,11 @@ object VaultBackupExporter {
                         }
                     }
             }
-
-            if (snippetsRoot.exists()) {
-                val snipRootPath = snippetsRoot.canonicalFile
-                snippetsRoot.walkTopDown()
-                    .filter { it.isFile }
-                    .sortedBy { it.name.lowercase() }
-                    .forEach { file ->
-                        val relInSnip = file.canonicalFile.relativeTo(snipRootPath).path.replace(File.separatorChar, '/')
-                        val entryName = ".obsidian_snippets/$relInSnip"
-                        if (writtenEntries.add(entryName)) {
-                            writeFileEntry(zip, entryName, file)
-                            totalFiles++
-                            if (file.extension.equals("css", ignoreCase = true)) {
-                                snippetCount++
-                            }
-                        }
-                    }
-            }
         }
 
         return BackupExportResult(
             noteCount = noteCount,
             attachmentCount = attachmentCount,
-            snippetCount = snippetCount,
             totalFiles = totalFiles
         )
     }

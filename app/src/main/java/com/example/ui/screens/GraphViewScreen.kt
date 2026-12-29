@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -36,30 +35,26 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterAltOff
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -78,10 +73,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
@@ -241,8 +236,32 @@ fun GraphViewScreen(
         }
     }
 
+    // Re-energize simulation smoothly when user adjusts physics force sliders or node sizing
+    LaunchedEffect(
+        filter.centerForce,
+        filter.repelForce,
+        filter.linkForce,
+        filter.linkDistance,
+        filter.nodeSizeScale
+    ) {
+        physicsEnergy = 1f
+        frameTick++
+    }
+
     // Damped force-directed physics loop
-    LaunchedEffect(nodes, edges, physicsEnergy > 0.01f, draggedNodeId, filter.localOnly, effectiveLocalCenterId) {
+    LaunchedEffect(
+        nodes,
+        edges,
+        physicsEnergy > 0.01f,
+        draggedNodeId,
+        filter.localOnly,
+        effectiveLocalCenterId,
+        filter.centerForce,
+        filter.repelForce,
+        filter.linkForce,
+        filter.linkDistance,
+        filter.nodeSizeScale
+    ) {
         if (nodes.isEmpty()) return@LaunchedEffect
         var lastTime = 0L
         var settledFrames = 0
@@ -257,7 +276,12 @@ fun GraphViewScreen(
                     positions = positions,
                     draggedNodeId = draggedNodeId,
                     pinnedCenterId = if (filter.localOnly) effectiveLocalCenterId else null,
-                    dt = dt
+                    dt = dt,
+                    centerForce = filter.centerForce,
+                    repelForce = filter.repelForce,
+                    linkForce = filter.linkForce,
+                    linkDistance = filter.linkDistance,
+                    nodeSizeScale = filter.nodeSizeScale
                 )
                 frameTick++
                 settledFrames++
@@ -277,20 +301,17 @@ fun GraphViewScreen(
         nodes.firstOrNull { it.id == selectedNodeId }
     }
 
-    val hasNonDefaultFilters = filter.localOnly ||
-        !filter.showOrphans ||
-        !filter.showUnresolved ||
-        !filter.showLabels ||
-        filter.tagFilter != null ||
-        filter.folderFilter != null
+    val hasNonDefaultFilters = filter != GraphFilterState()
 
     // Keep latest references for single unified gesture handler so drags never cancel mid-gesture
     val latestNodes by rememberUpdatedState(nodes)
     val latestZoom by rememberUpdatedState(zoomScale)
     val latestPan by rememberUpdatedState(panOffset)
     val latestViewport by rememberUpdatedState(viewportSize)
+    val latestNodeSizeScale by rememberUpdatedState(filter.nodeSizeScale)
     val latestOnOpenNote by rememberUpdatedState(onOpenNote)
     val latestOnCreateMissing by rememberUpdatedState(onCreateUnresolvedNote)
+    val latestOnUpdateFilter by rememberUpdatedState(onUpdateFilter)
 
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -298,8 +319,6 @@ fun GraphViewScreen(
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
     }
-    val labelBgPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val labelBgRect = remember { RectF() }
     val arrowPath = remember { Path() }
 
     val activeNoteId = state.activeNote?.id
@@ -345,7 +364,12 @@ fun GraphViewScreen(
                             val baseHitWorld = minHitRadiusPx / latestZoom.coerceAtLeast(0.45f)
                             return latestNodes.asReversed().firstOrNull { node ->
                                 val p = positions[node.id] ?: return@firstOrNull false
-                                val r = nodeRadiusDp(node.degree, node.isUnresolved) * densityPx
+                                val r = nodeRadiusDp(
+                                    degree = node.degree,
+                                    isUnresolved = node.isUnresolved,
+                                    isTag = node.isTag,
+                                    sizeScale = latestNodeSizeScale
+                                ) * densityPx
                                 hypot(worldPos.x - p.x, worldPos.y - p.y) <= max(r + 12f, baseHitWorld)
                             }
                         }
@@ -429,8 +453,13 @@ fun GraphViewScreen(
 
                                 if (isDoubleTap) {
                                     if (downHit != null) {
-                                        if (downHit.note != null) latestOnOpenNote(downHit.note)
-                                        else latestOnCreateMissing(downHit.label)
+                                        when {
+                                            downHit.isTag && downHit.tagName != null -> {
+                                                latestOnUpdateFilter { it.copy(tagFilter = downHit.tagName) }
+                                            }
+                                            downHit.note != null -> latestOnOpenNote(downHit.note)
+                                            else -> latestOnCreateMissing(downHit.label)
+                                        }
                                     } else {
                                         fitToViewport(animated = true)
                                     }
@@ -447,47 +476,18 @@ fun GraphViewScreen(
                 val _tick = frameTick
                 val center = Offset(size.width / 2f, size.height / 2f)
 
-                // Soft atmospheric radial wash
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.elevated, palette.canvas),
-                        center = center + panOffset * 0.16f,
-                        radius = max(size.width, size.height) * 0.78f
-                    )
-                )
-
-                // Subtle architectural dot grid anchored in world space
-                val gridStepWorld = 64f
-                val gridStepScreen = gridStepWorld * zoomScale
-                if (gridStepScreen >= 18f) {
-                    val dotAlpha = ((gridStepScreen - 18f) / 36f).coerceIn(0f, 1f) *
-                        (if (palette.isDark) 0.24f else 0.34f)
-                    val dotColor = palette.outlineStrong.copy(alpha = dotAlpha)
-                    val originX = (center.x + panOffset.x) % gridStepScreen
-                    val originY = (center.y + panOffset.y) % gridStepScreen
-                    var gx = if (originX < 0) originX + gridStepScreen else originX
-                    while (gx <= size.width) {
-                        var gy = if (originY < 0) originY + gridStepScreen else originY
-                        while (gy <= size.height) {
-                            drawCircle(
-                                color = dotColor,
-                                radius = (1.15f * densityPx).coerceIn(1f, 2.2f),
-                                center = Offset(gx, gy)
-                            )
-                            gy += gridStepScreen
-                        }
-                        gx += gridStepScreen
-                    }
-                }
+                // Minimal flat Obsidian-style canvas (no radial glow or background dot grid)
+                drawRect(color = palette.canvas)
 
                 val selectedNeighbors = selectedNodeId?.let { adjacency[it].orEmpty() + it }
+                val nodeById = nodes.associateBy { it.id }
 
                 fun toScreen(worldX: Float, worldY: Float): Offset = Offset(
                     x = center.x + panOffset.x + worldX * zoomScale,
                     y = center.y + panOffset.y + worldY * zoomScale
                 )
 
-                // Draw edges (highlighted outgoing = primary, incoming = secondary)
+                // Crisp hairline edges (outgoing = primary, incoming = secondary, subtle neutral otherwise)
                 edges.forEach { edge ->
                     val a = positions[edge.sourceId] ?: return@forEach
                     val b = positions[edge.targetId] ?: return@forEach
@@ -499,14 +499,20 @@ fun GraphViewScreen(
                     val isHighlighted = selectedNodeId == null || isOutgoing || isIncoming
 
                     val edgeColor = when {
-                        edge.isUnresolved && isHighlighted -> palette.error.copy(alpha = if (selectedNodeId != null) 0.78f else 0.48f)
+                        edge.isUnresolved && isHighlighted -> palette.error.copy(alpha = if (selectedNodeId != null) 0.78f else 0.42f)
                         isOutgoing -> palette.primary.copy(alpha = 0.88f)
                         isIncoming -> palette.secondary.copy(alpha = 0.88f)
-                        selectedNodeId == null -> palette.graphEdgeHighlight.copy(alpha = 0.58f)
-                        else -> palette.graphEdgeSubtle.copy(alpha = 0.34f)
+                        selectedNodeId == null && edge.isTagLink -> palette.outlineStrong.copy(alpha = if (palette.isDark) 0.24f else 0.30f)
+                        selectedNodeId == null -> palette.outlineStrong.copy(alpha = if (palette.isDark) 0.42f else 0.48f)
+                        else -> palette.graphEdgeSubtle.copy(alpha = 0.22f)
                     }
-                    val strokeW = (if (isOutgoing || isIncoming) 2.1f else 1.25f) *
-                        densityPx * 0.55f * zoomScale.coerceIn(0.75f, 1.35f)
+                    val baseWidth = when {
+                        isOutgoing || isIncoming -> 1.85f
+                        edge.isTagLink -> 0.85f
+                        else -> 1.0f
+                    }
+                    val strokeW = (baseWidth * filter.linkThicknessScale) *
+                        densityPx * 0.62f * zoomScale.coerceIn(0.75f, 1.35f)
 
                     drawLine(
                         color = edgeColor,
@@ -515,25 +521,29 @@ fun GraphViewScreen(
                         strokeWidth = strokeW,
                         cap = StrokeCap.Round,
                         pathEffect = if (edge.isUnresolved) {
-                            PathEffect.dashPathEffect(floatArrayOf(6f * densityPx, 5f * densityPx))
+                            PathEffect.dashPathEffect(floatArrayOf(5f * densityPx, 4f * densityPx))
                         } else null
                     )
 
-                    // Subtle directional arrowhead along selected node edges
-                    if ((isOutgoing || isIncoming) && !edge.isUnresolved) {
-                        val targetNode = nodes.firstOrNull { it.id == edge.targetId }
+                    // Directional arrowheads on selected edges or when Show arrows is toggled on
+                    val shouldDrawArrow = !edge.isUnresolved &&
+                        ((isOutgoing || isIncoming) || (filter.showArrows && !edge.isTagLink && selectedNodeId == null))
+                    if (shouldDrawArrow) {
+                        val targetNode = nodeById[edge.targetId]
                         val targetR = targetNode?.let {
-                            nodeRadiusDp(it.degree, it.isUnresolved) * densityPx * zoomScale.coerceIn(0.65f, 1.45f)
+                            nodeRadiusDp(it.degree, it.isUnresolved, it.isTag, filter.nodeSizeScale) *
+                                densityPx * zoomScale.coerceIn(0.62f, 1.55f)
                         } ?: 0f
                         val dx = end.x - start.x
                         val dy = end.y - start.y
                         val len = hypot(dx, dy)
-                        if (len > targetR + 24f * densityPx) {
+                        if (len > targetR + 20f * densityPx) {
                             val angle = atan2(dy, dx)
-                            val tipX = end.x - cos(angle) * (targetR + 4f * densityPx)
-                            val tipY = end.y - sin(angle) * (targetR + 4f * densityPx)
-                            val arrowLen = 7.5f * densityPx * zoomScale.coerceIn(0.8f, 1.15f)
-                            val spread = 0.48f
+                            val tipX = end.x - cos(angle) * (targetR + 3.5f * densityPx)
+                            val tipY = end.y - sin(angle) * (targetR + 3.5f * densityPx)
+                            val arrowLen = (if (isOutgoing || isIncoming) 7.2f else 5.8f) *
+                                densityPx * zoomScale.coerceIn(0.75f, 1.15f)
+                            val spread = 0.44f
                             arrowPath.reset()
                             arrowPath.moveTo(tipX, tipY)
                             arrowPath.lineTo(
@@ -550,52 +560,41 @@ fun GraphViewScreen(
                     }
                 }
 
-                // Draw nodes
-                val labelTextSize = 11.2f * densityPx * zoomScale.coerceIn(0.76f, 1.12f)
-                val selectedTextSize = 12.8f * densityPx * zoomScale.coerceIn(0.84f, 1.18f)
+                // Draw clean flat Obsidian-style nodes
+                val labelTextSize = 11.0f * densityPx * zoomScale.coerceIn(0.78f, 1.12f)
+                val selectedTextSize = 12.6f * densityPx * zoomScale.coerceIn(0.86f, 1.18f)
+                val zoomFadeAlpha = ((zoomScale - filter.textFadeThreshold) / 0.35f).coerceIn(0f, 1f)
 
                 nodes.forEach { node ->
                     val p = positions[node.id] ?: return@forEach
                     val screenPos = toScreen(p.x, p.y)
-                    val radius = nodeRadiusDp(node.degree, node.isUnresolved) *
-                        densityPx * zoomScale.coerceIn(0.62f, 1.55f)
+                    val radius = nodeRadiusDp(
+                        degree = node.degree,
+                        isUnresolved = node.isUnresolved,
+                        isTag = node.isTag,
+                        sizeScale = filter.nodeSizeScale
+                    ) * densityPx * zoomScale.coerceIn(0.62f, 1.55f)
                     val isSelected = node.id == selectedNodeId
                     val isActiveNote = node.id == activeNoteId || node.id == localCenterId
                     val isNeighbor = selectedNeighbors == null || selectedNeighbors.contains(node.id)
-                    val nodeColor = if (node.isUnresolved) {
-                        palette.error
-                    } else {
-                        folderColor(node.topFolder, palette)
-                    }
-                    val alpha = if (isNeighbor) 1f else 0.22f
 
-                    // Soft radial halo on selected, active, or hub nodes
-                    if (isSelected || (isActiveNote && isNeighbor) || (node.degree >= 3 && isNeighbor)) {
-                        val haloColor = if (isSelected) palette.primary else nodeColor
-                        val haloAlpha = when {
-                            isSelected -> 0.30f
-                            isActiveNote -> 0.22f
-                            else -> 0.14f
-                        }
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(haloColor.copy(alpha = haloAlpha), Color.Transparent),
-                                center = screenPos,
-                                radius = radius * 2.6f
-                            ),
-                            radius = radius * 2.6f,
-                            center = screenPos
-                        )
+                    val matchedGroup = matchColorGroup(node, state.noteTagsMap, filter.colorGroups)
+                    val nodeColor = when {
+                        matchedGroup != null -> graphSwatchColor(matchedGroup.colorKey, palette)
+                        node.isUnresolved -> palette.error
+                        node.isTag -> palette.secondary
+                        else -> folderColor(node.topFolder, palette)
                     }
+                    val alpha = if (isNeighbor) 1f else 0.16f
 
                     if (node.isUnresolved) {
                         drawCircle(
-                            color = palette.canvas.copy(alpha = if (isNeighbor) 0.96f else 0.5f),
+                            color = palette.canvas,
                             radius = radius,
                             center = screenPos
                         )
                         drawCircle(
-                            color = palette.error.copy(alpha = alpha * 0.14f),
+                            color = nodeColor.copy(alpha = alpha * 0.18f),
                             radius = radius,
                             center = screenPos
                         )
@@ -604,85 +603,141 @@ fun GraphViewScreen(
                             radius = radius,
                             center = screenPos,
                             style = Stroke(
-                                width = 1.6f * densityPx,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f * densityPx, 3.2f * densityPx))
+                                width = 1.4f * densityPx,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.5f * densityPx, 2.8f * densityPx))
                             )
                         )
-                    } else {
-                        // Subtle canvas halo ring separates node cleanly from overlapping edges
+                    } else if (node.isTag) {
                         drawCircle(
-                            color = palette.canvas.copy(alpha = if (isNeighbor) 0.9f else 0.4f),
-                            radius = radius + 2.2f * densityPx,
+                            color = nodeColor.copy(alpha = alpha * 0.90f),
+                            radius = radius,
                             center = screenPos
                         )
+                        drawCircle(
+                            color = palette.canvas,
+                            radius = radius * 0.42f,
+                            center = screenPos
+                        )
+                    } else {
                         drawCircle(
                             color = nodeColor.copy(alpha = alpha),
                             radius = radius,
                             center = screenPos
                         )
-                        if (isSelected || isActiveNote) {
-                            drawCircle(
-                                color = if (isSelected) palette.inkPrimary else palette.primary,
-                                radius = radius + 3.2f * densityPx,
-                                center = screenPos,
-                                style = Stroke(
-                                    width = (if (isSelected) 2.0f else 1.4f) * densityPx,
-                                    pathEffect = if (!isSelected && isActiveNote) {
-                                        PathEffect.dashPathEffect(floatArrayOf(4f * densityPx, 3f * densityPx))
-                                    } else null
-                                )
-                            )
-                        }
                     }
 
-                    // Crisp pill-backed labels for effortless readability over edges
-                    val showThisLabel = filter.showLabels &&
-                        (isSelected || isActiveNote || isNeighbor && (zoomScale >= 0.62f || node.degree >= 2 || selectedNodeId != null))
-                    if (showThisLabel) {
+                    if (isSelected || isActiveNote) {
+                        drawCircle(
+                            color = if (isSelected) palette.inkPrimary else palette.primary,
+                            radius = radius + 3.0f * densityPx,
+                            center = screenPos,
+                            style = Stroke(
+                                width = (if (isSelected) 1.9f else 1.3f) * densityPx,
+                                pathEffect = if (!isSelected && isActiveNote) {
+                                    PathEffect.dashPathEffect(floatArrayOf(4f * densityPx, 3f * densityPx))
+                                } else null
+                            )
+                        )
+                    }
+
+                    // Bare zoom-faded labels (no pill backgrounds)
+                    val effectiveLabelAlpha = when {
+                        !filter.showLabels -> 0f
+                        isSelected || isActiveNote -> 1f
+                        selectedNodeId != null && isNeighbor -> 0.94f
+                        selectedNodeId != null -> 0f
+                        else -> zoomFadeAlpha * 0.88f
+                    }
+                    if (effectiveLabelAlpha > 0.03f) {
                         labelPaint.textSize = if (isSelected) selectedTextSize else labelTextSize
                         labelPaint.typeface = if (isSelected || isActiveNote) {
                             Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                         } else {
                             Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
                         }
-                        val shortLabel = if (node.label.length > 24) node.label.take(22) + "…" else node.label
-                        val textWidth = labelPaint.measureText(shortLabel)
-                        val baselineY = screenPos.y + radius + (if (isSelected) 16f else 14f) * densityPx * zoomScale.coerceIn(0.8f, 1.1f)
-                        val metrics = labelPaint.fontMetrics
-                        val padH = 5.5f * densityPx
-                        val padV = 2.0f * densityPx
-
-                        labelBgRect.set(
-                            screenPos.x - textWidth * 0.5f - padH,
-                            baselineY + metrics.ascent - padV,
-                            screenPos.x + textWidth * 0.5f + padH,
-                            baselineY + metrics.descent + padV
-                        )
-                        val bgAlpha = when {
-                            isSelected -> 0.94f
-                            isNeighbor -> 0.78f
-                            else -> 0.28f
+                        val shortLabel = if (node.label.length > 26) node.label.take(24) + "…" else node.label
+                        val baselineY = screenPos.y + radius + (if (isSelected) 14f else 12.5f) *
+                            densityPx * zoomScale.coerceIn(0.8f, 1.1f)
+                        val inkColor = when {
+                            node.isUnresolved -> palette.error
+                            node.isTag -> palette.secondary
+                            else -> palette.inkPrimary
                         }
-                        labelBgPaint.color = palette.canvas.copy(alpha = bgAlpha).toArgb()
-                        val cornerR = labelBgRect.height() * 0.5f
-                        drawContext.canvas.nativeCanvas.drawRoundRect(labelBgRect, cornerR, cornerR, labelBgPaint)
-
-                        val inkColor = if (node.isUnresolved) palette.error else palette.inkPrimary
-                        labelPaint.color = inkColor.copy(alpha = (alpha * 0.95f).coerceIn(0f, 1f)).toArgb()
+                        labelPaint.color = inkColor.copy(alpha = effectiveLabelAlpha).toArgb()
                         drawContext.canvas.nativeCanvas.drawText(shortLabel, screenPos.x, baselineY, labelPaint)
                     }
                 }
             }
 
-            // Dynamic, tappable folder legend row (top-left)
-            if (vaultFolderBuckets.isNotEmpty() || filter.showUnresolved) {
+            // Compact in-graph search & filter bar directly under the top bar
+            FloatingPillSurface(
+                shape = RoundedCornerShape(999.dp),
+                shadowElevation = 3.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 68.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(start = 14.dp, end = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = if (filter.searchQuery.isNotBlank()) palette.primary else palette.inkMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (filter.searchQuery.isEmpty()) {
+                            Text(
+                                text = "Filter graph (path:, #tag, text)…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = filter.searchQuery,
+                            onValueChange = { q -> onUpdateFilter { it.copy(searchQuery = q) } },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(color = palette.inkPrimary),
+                            cursorBrush = SolidColor(palette.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("graph_search_input")
+                        )
+                    }
+                    if (filter.searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onUpdateFilter { it.copy(searchQuery = "") } },
+                            modifier = Modifier.testTag("graph_search_clear")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear search",
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Dynamic, tappable folder legend row below search bar
+            if ((vaultFolderBuckets.isNotEmpty() || filter.showUnresolved || filter.showTags) && !showFilterPanel) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 68.dp)
+                        .padding(start = 12.dp, end = 12.dp, top = 122.dp)
                 ) {
                     items(vaultFolderBuckets.take(5), key = { "legend_${it.first}" }) { (folder, count) ->
                         val isFolderSelected = filter.folderFilter == folder
@@ -698,6 +753,18 @@ fun GraphViewScreen(
                                 }
                             }
                         )
+                    }
+                    if (filter.showTags) {
+                        item(key = "legend_tags") {
+                            LegendFilterPill(
+                                color = palette.secondary,
+                                label = "Tags",
+                                count = null,
+                                selected = true,
+                                palette = palette,
+                                onClick = { onUpdateFilter { it.copy(showTags = !it.showTags) } }
+                            )
+                        }
                     }
                     if (filter.showUnresolved) {
                         item(key = "legend_missing") {
@@ -717,132 +784,28 @@ fun GraphViewScreen(
                 }
             }
 
-            // Collapsible Graph Controls Card
+            // Collapsible Obsidian-style Graph Settings Panel
             androidx.compose.animation.AnimatedVisibility(
                 visible = showFilterPanel,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + slideInVertically { -it / 3 },
                 exit = fadeOut() + slideOutVertically { -it / 3 },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 114.dp, end = 14.dp, start = 14.dp)
+                    .padding(top = 122.dp, end = 14.dp, start = 14.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = palette.elevated.copy(alpha = 0.96f),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .width(284.dp)
-                        .border(0.75.dp, palette.hairline, RoundedCornerShape(18.dp))
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Display options",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = PlusJakartaSansFontFamily,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = palette.inkPrimary
-                            )
-                            IconButton(onClick = { showFilterPanel = false }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = stringResource(R.string.cd_close),
-                                    tint = palette.inkSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        FilterSwitchRow("Local graph only", filter.localOnly, palette) { v ->
-                            if (!v) localCenterOverrideId = null
-                            onUpdateFilter { it.copy(localOnly = v) }
-                        }
-                        FilterSwitchRow("Show orphan notes", filter.showOrphans, palette) { v ->
-                            onUpdateFilter { it.copy(showOrphans = v) }
-                        }
-                        FilterSwitchRow("Show missing links", filter.showUnresolved, palette) { v ->
-                            onUpdateFilter { it.copy(showUnresolved = v) }
-                        }
-                        FilterSwitchRow("Show note labels", filter.showLabels, palette) { v ->
-                            onUpdateFilter { it.copy(showLabels = v) }
-                        }
-
-                        if (state.tags.isNotEmpty()) {
-                            HorizontalDivider(
-                                color = palette.hairline.copy(alpha = 0.55f),
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            )
-                            Text(
-                                text = "Filter by tag",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.inkMuted
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                item {
-                                    FilterChip(
-                                        selected = filter.tagFilter == null,
-                                        onClick = { onUpdateFilter { it.copy(tagFilter = null) } },
-                                        label = { Text("All") },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = palette.primaryContainer,
-                                            selectedLabelColor = palette.primaryInk
-                                        )
-                                    )
-                                }
-                                items(state.tags.take(10)) { tagCount ->
-                                    FilterChip(
-                                        selected = filter.tagFilter == tagCount.tag,
-                                        onClick = {
-                                            onUpdateFilter {
-                                                it.copy(tagFilter = if (it.tagFilter == tagCount.tag) null else tagCount.tag)
-                                            }
-                                        },
-                                        label = { Text("#${tagCount.tag}") },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = palette.primaryContainer,
-                                            selectedLabelColor = palette.primaryInk
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        if (hasNonDefaultFilters) {
-                            HorizontalDivider(
-                                color = palette.hairline.copy(alpha = 0.55f),
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    localCenterOverrideId = null
-                                    onUpdateFilter { GraphFilterState() }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("graph_reset_filters_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.FilterAltOff,
-                                    contentDescription = null,
-                                    tint = palette.inkSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Reset filters", color = palette.inkPrimary)
-                            }
-                        }
+                GraphSettingsPanel(
+                    filter = filter,
+                    tags = state.tags,
+                    palette = palette,
+                    hasNonDefaultFilters = hasNonDefaultFilters,
+                    onClose = { showFilterPanel = false },
+                    onUpdateFilter = onUpdateFilter,
+                    onClearLocalCenter = { localCenterOverrideId = null },
+                    onResetDefaults = {
+                        localCenterOverrideId = null
+                        onUpdateFilter { GraphFilterState() }
                     }
-                }
+                )
             }
 
             // Friendly Empty Graph State
@@ -985,7 +948,13 @@ fun GraphViewScreen(
                     .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
             ) {
                 selectedNode?.let { node ->
-                    val nodeAccent = if (node.isUnresolved) palette.error else folderColor(node.topFolder, palette)
+                    val matchedGroup = matchColorGroup(node, state.noteTagsMap, filter.colorGroups)
+                    val nodeAccent = when {
+                        matchedGroup != null -> graphSwatchColor(matchedGroup.colorKey, palette)
+                        node.isUnresolved -> palette.error
+                        node.isTag -> palette.secondary
+                        else -> folderColor(node.topFolder, palette)
+                    }
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = palette.elevated.copy(alpha = 0.97f),
@@ -1017,15 +986,19 @@ fun GraphViewScreen(
                                             fontFamily = PlusJakartaSansFontFamily,
                                             fontWeight = FontWeight.Bold
                                         ),
-                                        color = if (node.isUnresolved) palette.error else palette.inkPrimary,
+                                        color = when {
+                                            node.isUnresolved -> palette.error
+                                            node.isTag -> palette.secondary
+                                            else -> palette.inkPrimary
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (node.isUnresolved) {
-                                            "Missing link · ${node.inDegree} ${if (node.inDegree == 1) "reference" else "references"}"
-                                        } else {
-                                            buildString {
+                                        text = when {
+                                            node.isTag -> "Tag · ${node.inDegree} ${if (node.inDegree == 1) "note" else "notes"}"
+                                            node.isUnresolved -> "Missing link · ${node.inDegree} ${if (node.inDegree == 1) "reference" else "references"}"
+                                            else -> buildString {
                                                 append("${node.inDegree} in · ${node.outDegree} out")
                                                 if (node.folderPath.isNotEmpty()) append(" · ${node.folderPath}")
                                             }
@@ -1063,50 +1036,80 @@ fun GraphViewScreen(
                                     .fillMaxWidth()
                                     .padding(end = 8.dp)
                             ) {
-                                if (!node.isUnresolved && !(filter.localOnly && localCenterId == node.id)) {
-                                    OutlinedButton(
+                                if (node.isTag && node.tagName != null) {
+                                    Button(
                                         onClick = {
-                                            localCenterOverrideId = node.id
-                                            onUpdateFilter { it.copy(localOnly = true) }
+                                            onUpdateFilter { current ->
+                                                current.copy(tagFilter = if (current.tagFilter == node.tagName) null else node.tagName)
+                                            }
                                         },
                                         shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = palette.secondary,
+                                            contentColor = palette.onPrimary
+                                        ),
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .fillMaxWidth()
                                             .height(48.dp)
-                                            .testTag("graph_focus_local_button")
+                                            .testTag("graph_filter_tag_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Hub,
+                                            imageVector = Icons.Filled.Tag,
                                             contentDescription = null,
-                                            tint = palette.primary,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Local graph", color = palette.inkPrimary, maxLines = 1)
+                                        Text(
+                                            text = if (filter.tagFilter == node.tagName) "Clear #${node.tagName} filter" else "Filter by #${node.tagName}",
+                                            maxLines = 1
+                                        )
                                     }
-                                }
-                                Button(
-                                    onClick = {
-                                        if (node.note != null) onOpenNote(node.note)
-                                        else onCreateUnresolvedNote(node.label)
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (node.isUnresolved) palette.error else palette.primary,
-                                        contentColor = palette.onPrimary
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("graph_open_selected_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (node.isUnresolved) Icons.Filled.Add else Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (node.isUnresolved) "Create" else "Open", maxLines = 1)
+                                } else {
+                                    if (!node.isUnresolved && !(filter.localOnly && localCenterId == node.id)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                localCenterOverrideId = node.id
+                                                onUpdateFilter { it.copy(localOnly = true) }
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("graph_focus_local_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Hub,
+                                                contentDescription = null,
+                                                tint = palette.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Local graph", color = palette.inkPrimary, maxLines = 1)
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (node.note != null) onOpenNote(node.note)
+                                            else onCreateUnresolvedNote(node.label)
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (node.isUnresolved) palette.error else palette.primary,
+                                            contentColor = palette.onPrimary
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("graph_open_selected_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (node.isUnresolved) Icons.Filled.Add else Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (node.isUnresolved) "Create" else "Open", maxLines = 1)
+                                    }
                                 }
                             }
                         }
@@ -1135,6 +1138,8 @@ fun GraphViewScreen(
                 }
             } else null,
             title = {
+                val noteNodeCount = nodes.count { !it.isTag && !it.isUnresolved }
+                val tagNodeCount = nodes.count { it.isTag }
                 Column(verticalArrangement = Arrangement.Center) {
                     Text(
                         text = stringResource(R.string.nav_graph),
@@ -1148,7 +1153,8 @@ fun GraphViewScreen(
                     )
                     Text(
                         text = buildString {
-                            append("${nodes.size} ${if (nodes.size == 1) "note" else "notes"}")
+                            append("$noteNodeCount ${if (noteNodeCount == 1) "note" else "notes"}")
+                            if (tagNodeCount > 0) append(" · $tagNodeCount ${if (tagNodeCount == 1) "tag" else "tags"}")
                             append(" · ${edges.size} ${if (edges.size == 1) "link" else "links"}")
                             if (filter.localOnly) append(" · Local")
                             else if (filter.folderFilter != null) {
@@ -1305,36 +1311,6 @@ private fun GraphScopeChip(
             ),
             color = if (selected) palette.onPrimary else palette.inkSecondary,
             maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun FilterSwitchRow(
-    label: String,
-    checked: Boolean,
-    palette: EmberPalette,
-    onChange: (Boolean) -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { onChange(!checked) }
-            .padding(horizontal = 4.dp, vertical = 2.dp)
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodySmall, color = palette.inkPrimary)
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.onPrimary,
-                checkedTrackColor = palette.primary,
-                uncheckedThumbColor = palette.inkSecondary,
-                uncheckedTrackColor = palette.card
-            )
         )
     }
 }

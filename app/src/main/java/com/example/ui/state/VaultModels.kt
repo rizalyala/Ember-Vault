@@ -7,6 +7,7 @@ import com.example.data.parser.SharePayload
 import com.example.data.parser.TemplateItem
 import com.example.data.parser.TemplateResolver
 import com.example.data.parser.VaultHealthReport
+import com.example.data.parser.VaultPropertyCatalog
 import com.example.data.repository.SearchResultItem
 import com.example.data.repository.UnlinkedMention
 import com.example.data.storage.AppPreferences
@@ -22,7 +23,6 @@ enum class WorkspaceDestination {
     EDITOR,
     GRAPH,
     TAGS,
-    SNIPPETS,
     HEALTH,
     TRASH,
     VAULTS,
@@ -36,11 +36,28 @@ enum class EditorMode {
     SPLIT
 }
 
+data class GraphColorGroup(
+    val id: String,
+    val query: String,
+    val colorKey: String
+)
+
 data class GraphFilterState(
     val localOnly: Boolean = false,
     val showOrphans: Boolean = true,
     val showUnresolved: Boolean = true,
     val showLabels: Boolean = true,
+    val showTags: Boolean = false,
+    val showArrows: Boolean = false,
+    val searchQuery: String = "",
+    val textFadeThreshold: Float = 0.55f,
+    val nodeSizeScale: Float = 1.0f,
+    val linkThicknessScale: Float = 1.0f,
+    val centerForce: Float = 0.58f,
+    val repelForce: Float = 1.0f,
+    val linkForce: Float = 1.0f,
+    val linkDistance: Float = 148f,
+    val colorGroups: List<GraphColorGroup> = emptyList(),
     val tagFilter: String? = null,
     val folderFilter: String? = null
 )
@@ -84,6 +101,7 @@ data class VaultUiState(
     val vaults: List<VaultProfile> = emptyList(),
     val activeVault: VaultProfile? = null,
     val vaultImportState: VaultImportState = VaultImportState.Idle,
+    val propertyCatalog: VaultPropertyCatalog = VaultPropertyCatalog(),
     val snackbarMessage: String? = null,
     val snackbarUndoTrashEntry: TrashEntry? = null
 )

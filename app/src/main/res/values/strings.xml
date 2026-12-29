@@ -33,7 +33,7 @@
     <string name="vault_switcher_title">Switch vault</string>
     <string name="vault_switcher_cd">Open vault switcher</string>
     <string name="vault_manager_title">Vaults</string>
-    <string name="vault_manager_subtitle">Each vault keeps its own notes, folders, tags, graph, CSS snippets, Trash, and sync settings.</string>
+    <string name="vault_manager_subtitle">Each vault keeps its own notes, folders, tags, graph, Trash, and sync settings.</string>
     <string name="vault_action_manage">Manage</string>
     <string name="vault_action_new">New vault</string>
     <string name="vault_action_new_short">New</string>
@@ -65,7 +65,7 @@
     <string name="vault_tap_to_change_folder">Tap to change folder</string>
     <string name="vault_saf_permission_hint">Uses Android folder picker (no broad permissions)</string>
     <string name="vault_seed_starter_label">Include starter notes</string>
-    <string name="vault_seed_starter_desc">Adds a welcome guide and sample CSS snippets</string>
+    <string name="vault_seed_starter_desc">Adds a welcome guide to help you get started</string>
     <string name="vault_import_scanning_title">Scanning vault</string>
     <string name="vault_import_progress_title">Importing vault</string>
     <string name="vault_import_error_title">Could not import folder</string>
@@ -78,10 +78,10 @@
     <string name="vault_import_confirm">Import vault</string>
     <string name="vault_rename_title">Rename vault</string>
     <string name="vault_empty_title">No vaults yet</string>
-    <string name="vault_empty_body">Create a fresh vault or import an existing Obsidian folder with notes, folders, and CSS snippets.</string>
+    <string name="vault_empty_body">Create a fresh vault or import an existing Obsidian folder with notes and folders.</string>
     <string name="vault_action_export_zip">Export ZIP backup</string>
     <string name="settings_export_zip_title">Export backup (.zip)</string>
-    <string name="settings_export_zip_subtitle">Notes, folders, images, and CSS snippets</string>
+    <string name="settings_export_zip_subtitle">Notes, folders, and images</string>
     <string name="editor_find_replace">Find &amp; replace</string>
     <string name="editor_find_placeholder">Find in note…</string>
     <string name="editor_replace_placeholder">Replace with…</string>
@@ -110,4 +110,18 @@
     <string name="cd_table_increase_rows">Add row</string>
     <string name="cd_cycle_alignment">Cycle column alignment</string>
     <string name="slash_menu_title">Insert block</string>
+    <string name="cd_expand_all_folders">Expand all folders</string>
+    <string name="cd_collapse_all_folders">Collapse all folders</string>
+    <string name="cd_select_files">Select multiple notes</string>
+    <string name="cd_exit_select_mode">Exit selection mode</string>
+    <string name="folder_menu_new_subfolder">New subfolder</string>
+    <string name="folder_menu_move">Move folder</string>
+    <string name="note_menu_duplicate">Duplicate note</string>
+    <string name="batch_select_all">Select all</string>
+    <string name="batch_clear_selection">Clear</string>
+    <string name="batch_move">Move</string>
+    <string name="batch_delete">Delete</string>
+    <string name="move_blocked_cycle">Can\'t move into itself</string>
+    <string name="empty_folder_label">Empty folder</string>
+    <string name="move_to_root_label">Move to root (no folder)</string>
 </resources>

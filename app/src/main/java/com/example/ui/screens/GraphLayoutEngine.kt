@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
+import com.example.ui.state.GraphColorGroup
 import com.example.ui.state.GraphFilterState
 import kotlin.math.PI
 import kotlin.math.cos
@@ -18,7 +19,9 @@ internal data class GraphNodeData(
     val note: NoteEntity?,
     val isUnresolved: Boolean,
     val inDegree: Int,
-    val outDegree: Int
+    val outDegree: Int,
+    val isTag: Boolean = false,
+    val tagName: String? = null
 ) {
     val degree: Int get() = inDegree + outDegree
 }
@@ -26,7 +29,8 @@ internal data class GraphNodeData(
 internal data class GraphEdgeData(
     val sourceId: String,
     val targetId: String,
-    val isUnresolved: Boolean
+    val isUnresolved: Boolean,
+    val isTagLink: Boolean = false
 )
 
 internal class NodePhysicsState(
@@ -54,9 +58,18 @@ internal data class GraphFitTransform(
     val panY: Float
 )
 
-internal fun nodeRadiusDp(degree: Int, isUnresolved: Boolean): Float {
-    if (isUnresolved) return 6.5f
-    return (7.5f + degree.coerceAtMost(10) * 1.45f)
+internal fun nodeRadiusDp(
+    degree: Int,
+    isUnresolved: Boolean,
+    isTag: Boolean = false,
+    sizeScale: Float = 1f
+): Float {
+    val base = when {
+        isTag -> 5.2f + degree.coerceAtMost(8) * 0.65f
+        isUnresolved -> 5.5f
+        else -> 5.8f + degree.coerceAtMost(12) * 1.15f
+    }
+    return (base * sizeScale).coerceIn(3f, 28f)
 }
 
 internal fun topFolderOf(folderPath: String): String {
@@ -74,6 +87,70 @@ internal fun folderBucketIndex(topFolder: String): Int {
     }
 }
 
+/**
+ * Matches a single Obsidian-style graph query clause against a note or tag node.
+ * Supports `path:<folder>`, `tag:<name>` / `#<name>`, and plain case-insensitive substring matching.
+ */
+internal fun matchesGraphQuery(
+    queryRaw: String,
+    title: String,
+    folderPath: String,
+    tags: Set<String>,
+    isTagNode: Boolean = false,
+    tagName: String? = null
+): Boolean {
+    val trimmed = queryRaw.trim()
+    if (trimmed.isEmpty()) return true
+    val lower = trimmed.lowercase()
+    return when {
+        lower.startsWith("path:") -> {
+            val target = lower.removePrefix("path:").trim().trim('"')
+            if (target.isEmpty()) true
+            else !isTagNode && folderPath.lowercase().contains(target)
+        }
+        lower.startsWith("tag:") -> {
+            val target = lower.removePrefix("tag:").trim().removePrefix("#").trim('"')
+            if (target.isEmpty()) true
+            else if (isTagNode) (tagName?.lowercase()?.contains(target) == true)
+            else tags.any { it.lowercase().removePrefix("#").contains(target) }
+        }
+        lower.startsWith("#") -> {
+            val target = lower.removePrefix("#").trim()
+            if (target.isEmpty()) true
+            else if (isTagNode) (tagName?.lowercase()?.contains(target) == true)
+            else tags.any { it.lowercase().removePrefix("#").contains(target) }
+        }
+        else -> {
+            title.lowercase().contains(lower) ||
+                folderPath.lowercase().contains(lower) ||
+                tags.any { it.lowercase().contains(lower) }
+        }
+    }
+}
+
+internal fun matchColorGroup(
+    node: GraphNodeData,
+    noteTagsMap: Map<String, Set<String>>,
+    groups: List<GraphColorGroup>
+): GraphColorGroup? {
+    if (groups.isEmpty()) return null
+    val tags = if (node.isTag && node.tagName != null) {
+        setOf(node.tagName)
+    } else {
+        noteTagsMap[node.id].orEmpty()
+    }
+    return groups.firstOrNull { group ->
+        group.query.isNotBlank() && matchesGraphQuery(
+            queryRaw = group.query,
+            title = node.label,
+            folderPath = node.folderPath,
+            tags = tags,
+            isTagNode = node.isTag,
+            tagName = node.tagName
+        )
+    }
+}
+
 internal fun buildGraphData(
     allNotes: List<NoteEntity>,
     allLinks: List<NoteLinkEntity>,
@@ -85,14 +162,21 @@ internal fun buildGraphData(
 
     var candidateNoteIds = allNotes
         .filter { note ->
-            val matchesTag = filter.tagFilter == null || noteTagsMap[note.id].orEmpty().contains(filter.tagFilter)
+            val tags = noteTagsMap[note.id].orEmpty()
+            val matchesTag = filter.tagFilter == null || tags.contains(filter.tagFilter)
             val matchesFolder = filter.folderFilter == null ||
                 (if (filter.folderFilter.isEmpty()) {
                     note.folderPath.isEmpty()
                 } else {
                     topFolderOf(note.folderPath).equals(filter.folderFilter, ignoreCase = true)
                 })
-            matchesTag && matchesFolder
+            val matchesSearch = matchesGraphQuery(
+                queryRaw = filter.searchQuery,
+                title = note.title,
+                folderPath = note.folderPath,
+                tags = tags
+            )
+            matchesTag && matchesFolder && matchesSearch
         }
         .map { it.id }
         .toSet()
@@ -154,6 +238,33 @@ internal fun buildGraphData(
         }
     }
 
+    // Optional Obsidian-style tag nodes linked to visible notes carrying each tag
+    val tagNodeIds = linkedMapOf<String, String>() // tagNodeId -> tagName
+    if (filter.showTags) {
+        candidateNoteIds.forEach { noteId ->
+            val tags = noteTagsMap[noteId].orEmpty()
+            tags.forEach { rawTag ->
+                val cleanTag = rawTag.trim().removePrefix("#")
+                if (cleanTag.isEmpty()) return@forEach
+                val tagNodeId = "tag:${cleanTag.lowercase()}"
+                tagNodeIds.putIfAbsent(tagNodeId, cleanTag)
+                val key = noteId to tagNodeId
+                if (directedEdgeSet.add(key)) {
+                    edges.add(
+                        GraphEdgeData(
+                            sourceId = noteId,
+                            targetId = tagNodeId,
+                            isUnresolved = false,
+                            isTagLink = true
+                        )
+                    )
+                    outDegreeMap[noteId] = (outDegreeMap[noteId] ?: 0) + 1
+                    inDegreeMap[tagNodeId] = (inDegreeMap[tagNodeId] ?: 0) + 1
+                }
+            }
+        }
+    }
+
     val realNodes = candidateNoteIds.mapNotNull { id ->
         val note = notesById[id] ?: return@mapNotNull null
         val inDeg = inDegreeMap[id] ?: 0
@@ -180,7 +291,31 @@ internal fun buildGraphData(
             outDegree = 0
         )
     }
-    return (realNodes + missingNodes) to edges
+
+    val visibleNoteIds = realNodes.map { it.id }.toSet()
+    val filteredEdges = edges.filter { edge ->
+        (visibleNoteIds.contains(edge.sourceId) || edge.sourceId.startsWith("tag:")) &&
+            (visibleNoteIds.contains(edge.targetId) || unresolvedNodes.containsKey(edge.targetId) || tagNodeIds.containsKey(edge.targetId))
+    }
+
+    val tagNodes = tagNodeIds.mapNotNull { (id, cleanTag) ->
+        val inDeg = inDegreeMap[id] ?: 0
+        if (inDeg == 0) return@mapNotNull null
+        GraphNodeData(
+            id = id,
+            label = "#$cleanTag",
+            folderPath = "",
+            topFolder = "",
+            note = null,
+            isUnresolved = false,
+            inDegree = inDeg,
+            outDegree = 0,
+            isTag = true,
+            tagName = cleanTag
+        )
+    }
+
+    return (realNodes + missingNodes + tagNodes) to filteredEdges
 }
 
 internal fun seedInitialPositions(
@@ -260,14 +395,19 @@ internal fun stepGraphPhysics(
     positions: Map<String, NodePhysicsState>,
     draggedNodeId: String?,
     pinnedCenterId: String?,
-    dt: Float
+    dt: Float,
+    centerForce: Float = 0.58f,
+    repelForce: Float = 1.0f,
+    linkForce: Float = 1.0f,
+    linkDistance: Float = 148f,
+    nodeSizeScale: Float = 1.0f
 ): Float {
     if (nodes.isEmpty()) return 0f
 
-    val repulsion = 52000f
-    val springLen = 148f
-    val springStiffness = 3.1f
-    val gravity = 0.58f
+    val repulsion = 52000f * repelForce.coerceIn(0.2f, 3.0f)
+    val springLen = linkDistance.coerceIn(50f, 320f)
+    val springStiffness = 3.1f * linkForce.coerceIn(0.1f, 3.0f)
+    val gravity = centerForce.coerceIn(0.05f, 2.5f)
     val damping = 0.80f
     val maxSpeed = 48f
 
@@ -275,11 +415,11 @@ internal fun stepGraphPhysics(
     for (i in nodes.indices) {
         val nodeA = nodes[i]
         val ni = positions[nodeA.id] ?: continue
-        val padA = nodeRadiusDp(nodeA.degree, nodeA.isUnresolved) * 2.2f
+        val padA = nodeRadiusDp(nodeA.degree, nodeA.isUnresolved, nodeA.isTag, nodeSizeScale) * 2.2f
         for (j in i + 1 until nodes.size) {
             val nodeB = nodes[j]
             val nj = positions[nodeB.id] ?: continue
-            val padB = nodeRadiusDp(nodeB.degree, nodeB.isUnresolved) * 2.2f
+            val padB = nodeRadiusDp(nodeB.degree, nodeB.isUnresolved, nodeB.isTag, nodeSizeScale) * 2.2f
             var dx = ni.x - nj.x
             var dy = ni.y - nj.y
             val distSqRaw = dx * dx + dy * dy

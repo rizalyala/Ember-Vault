@@ -1,8 +1,6 @@
 package com.example.data.storage
 
 import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 
 data class DiskNoteFile(
@@ -15,7 +13,6 @@ data class DiskNoteFile(
 
 class VaultFileManager(private val context: Context) {
     val legacyVaultRoot: File = File(context.filesDir, "vault").apply { mkdirs() }
-    val legacySnippetsRoot: File = File(context.filesDir, "snippets").apply { mkdirs() }
     val managedVaultsRoot: File = File(context.filesDir, "vaults").apply { mkdirs() }
 
     @Volatile
@@ -26,49 +23,28 @@ class VaultFileManager(private val context: Context) {
     var vaultRoot: File = legacyVaultRoot
         private set
 
-    @Volatile
-    var snippetsRoot: File = legacySnippetsRoot
-        private set
-
     fun vaultRootFor(profile: VaultProfile): File {
-        val dir = if (profile.usesLegacyRoot) {
+        return if (profile.usesLegacyRoot) {
             legacyVaultRoot
         } else {
             File(managedVaultsRoot, sanitizeVaultId(profile.id))
-        }
-        return dir
-    }
-
-    fun snippetsRootFor(profile: VaultProfile): File {
-        return if (profile.usesLegacyRoot) {
-            legacySnippetsRoot
-        } else {
-            File(vaultRootFor(profile), SNIPPETS_DIR_NAME)
         }
     }
 
     fun switchToVault(profile: VaultProfile) {
         activeVaultId = profile.id
         vaultRoot = vaultRootFor(profile).apply { mkdirs() }
-        snippetsRoot = snippetsRootFor(profile).apply { mkdirs() }
     }
 
     fun ensureVaultDirectories(profile: VaultProfile) {
         vaultRootFor(profile).mkdirs()
-        snippetsRootFor(profile).mkdirs()
     }
 
     fun deleteVaultFiles(profile: VaultProfile): Boolean {
-        val rootDeleted = runCatching {
+        return runCatching {
             val target = vaultRootFor(profile)
             if (target.exists()) target.deleteRecursively() else true
         }.getOrDefault(false)
-        if (profile.usesLegacyRoot) {
-            runCatching {
-                if (legacySnippetsRoot.exists()) legacySnippetsRoot.deleteRecursively()
-            }
-        }
-        return rootDeleted
     }
 
     fun writeNoteFor(profile: VaultProfile, relativePath: String, content: String, modifiedAt: Long? = null): File {
@@ -89,77 +65,6 @@ class VaultFileManager(private val context: Context) {
         val targetRoot = vaultRootFor(profile).apply { mkdirs() }
         val dir = safeResolve(targetRoot, clean) ?: return false
         return dir.mkdirs() || dir.isDirectory
-    }
-
-    fun writeSnippetFor(profile: VaultProfile, fileName: String, cssContent: String): File {
-        val cleanName = if (fileName.endsWith(".css", ignoreCase = true)) fileName else "$fileName.css"
-        val targetRoot = snippetsRootFor(profile).apply { mkdirs() }
-        val file = safeResolve(targetRoot, cleanName)
-            ?: throw IllegalArgumentException("Invalid snippet name: $fileName")
-        file.parentFile?.mkdirs()
-        file.writeText(cssContent, Charsets.UTF_8)
-        return file
-    }
-
-    fun readSnippetManifest(profile: VaultProfile? = null): List<SnippetManifestEntry>? {
-        val root = if (profile != null) snippetsRootFor(profile) else snippetsRoot
-        val manifest = File(root, SNIPPET_MANIFEST_FILE)
-        if (!manifest.exists()) return null
-        return runCatching {
-            val arr = JSONArray(manifest.readText(Charsets.UTF_8))
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val fileName = obj.optString("fileName").takeIf { it.isNotBlank() } ?: continue
-                    add(
-                        SnippetManifestEntry(
-                            id = obj.optString("id", fileName),
-                            name = obj.optString("name", fileName.removeSuffix(".css")),
-                            description = obj.optString("description", "Custom preview stylesheet"),
-                            fileName = fileName,
-                            isEnabled = obj.optBoolean("isEnabled", false),
-                            sortOrder = obj.optInt("sortOrder", i),
-                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
-                        )
-                    )
-                }
-            }
-        }.getOrNull()
-    }
-
-    fun writeSnippetManifest(entries: List<SnippetManifestEntry>, profile: VaultProfile? = null) {
-        val root = (if (profile != null) snippetsRootFor(profile) else snippetsRoot).apply { mkdirs() }
-        val arr = JSONArray()
-        entries.forEach { e ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", e.id)
-                    put("name", e.name)
-                    put("description", e.description)
-                    put("fileName", e.fileName)
-                    put("isEnabled", e.isEnabled)
-                    put("sortOrder", e.sortOrder)
-                    put("updatedAt", e.updatedAt)
-                }
-            )
-        }
-        val manifest = File(root, SNIPPET_MANIFEST_FILE)
-        manifest.writeText(arr.toString(), Charsets.UTF_8)
-    }
-
-    fun readSnippet(fileName: String, profile: VaultProfile? = null): String {
-        val root = if (profile != null) snippetsRootFor(profile) else snippetsRoot
-        val file = safeResolve(root, fileName) ?: return ""
-        return if (file.exists()) runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("") else ""
-    }
-
-    fun listSnippetFiles(profile: VaultProfile? = null): List<File> {
-        val root = if (profile != null) snippetsRootFor(profile) else snippetsRoot
-        if (!root.exists()) return emptyList()
-        return root.listFiles()
-            ?.filter { it.isFile && it.extension.equals("css", ignoreCase = true) }
-            ?.sortedBy { it.name.lowercase() }
-            .orEmpty()
     }
 
     fun listAllMarkdownFiles(): List<DiskNoteFile> {
@@ -255,20 +160,6 @@ class VaultFileManager(private val context: Context) {
         return file.exists()
     }
 
-    fun writeSnippet(fileName: String, cssContent: String): File {
-        val cleanName = if (fileName.endsWith(".css", ignoreCase = true)) fileName else "$fileName.css"
-        val file = safeResolve(snippetsRoot, cleanName)
-            ?: throw IllegalArgumentException("Invalid snippet name: $fileName")
-        file.parentFile?.mkdirs()
-        file.writeText(cssContent, Charsets.UTF_8)
-        return file
-    }
-
-    fun deleteSnippet(fileName: String): Boolean {
-        val file = safeResolve(snippetsRoot, fileName) ?: return false
-        return if (file.exists()) file.delete() else false
-    }
-
     fun saveAttachmentFromBytes(
         bytes: ByteArray,
         extension: String,
@@ -353,7 +244,5 @@ class VaultFileManager(private val context: Context) {
 
     companion object {
         const val ATTACHMENTS_DIR_NAME = "attachments"
-        const val SNIPPETS_DIR_NAME = ".ember_snippets"
-        const val SNIPPET_MANIFEST_FILE = "manifest.json"
     }
 }

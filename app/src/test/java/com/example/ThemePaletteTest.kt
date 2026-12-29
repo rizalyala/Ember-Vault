@@ -2,8 +2,6 @@ package com.example
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import com.example.data.local.CssSnippetEntity
-import com.example.data.parser.CssStyleParser
 import com.example.data.storage.AppPreferences
 import com.example.data.storage.AppThemeMode
 import com.example.ui.theme.DarkEmberPalette
@@ -51,34 +49,5 @@ class ThemePaletteTest {
         assertTrue("Primary container ink contrast >= 4.5:1", contrastRatio(p.primaryInk, p.primaryContainer) >= 4.5f)
         assertTrue("Error ink contrast >= 4.5:1", contrastRatio(p.error, p.canvas) >= 4.5f)
     }
-
-    @Test
-    fun cssStyleParser_respectsActiveLightAndDarkBasePalettes() {
-        val lightResolved = CssStyleParser.resolve(emptyList(), LightEmberPalette)
-        assertEquals(LightEmberPalette.canvas, lightResolved.bgPrimary)
-        assertEquals(LightEmberPalette.inkPrimary, lightResolved.textPrimary)
-        assertEquals(LightEmberPalette.primary, lightResolved.accentAmber)
-
-        val darkResolved = CssStyleParser.resolve(emptyList(), DarkEmberPalette)
-        assertEquals(DarkEmberPalette.canvas, darkResolved.bgPrimary)
-        assertEquals(DarkEmberPalette.inkPrimary, darkResolved.textPrimary)
-        assertEquals(DarkEmberPalette.primary, darkResolved.accentAmber)
-    }
-
-    @Test
-    fun cssStyleParser_allowsSnippetOverrideOnTopOfDarkPalette() {
-        val customSnippet = CssSnippetEntity(
-            id = "test_snippet_1",
-            name = "Custom Quote",
-            fileName = "custom_quote.css",
-            description = "Override accent",
-            cssContent = ":root { --accent-amber: #55AA88; }",
-            isEnabled = true,
-            sortOrder = 0,
-            updatedAt = 0L
-        )
-        val resolved = CssStyleParser.resolve(listOf(customSnippet), DarkEmberPalette)
-        assertEquals(DarkEmberPalette.canvas, resolved.bgPrimary)
-        assertEquals(Color(0xFF55AA88), resolved.accentAmber)
-    }
 }
+

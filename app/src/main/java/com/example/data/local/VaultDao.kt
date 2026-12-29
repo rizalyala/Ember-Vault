@@ -5,7 +5,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -105,33 +104,8 @@ interface VaultDao {
         resolveLinksForTitle(normalizedTitle, null)
     }
 
-    // CSS Snippets
-    @Query("SELECT * FROM css_snippets ORDER BY sortOrder ASC, name ASC")
-    fun observeAllSnippets(): Flow<List<CssSnippetEntity>>
-
-    @Query("SELECT * FROM css_snippets ORDER BY sortOrder ASC, name ASC")
-    suspend fun getAllSnippets(): List<CssSnippetEntity>
-
-    @Query("SELECT * FROM css_snippets WHERE isEnabled = 1 ORDER BY sortOrder ASC, name ASC")
-    fun observeEnabledSnippets(): Flow<List<CssSnippetEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertSnippet(snippet: CssSnippetEntity)
-
-    @Update
-    suspend fun updateSnippet(snippet: CssSnippetEntity)
-
-    @Query("DELETE FROM css_snippets WHERE id = :id")
-    suspend fun deleteSnippetById(id: String)
-
-    @Query("UPDATE css_snippets SET isEnabled = :enabled, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun setSnippetEnabled(id: String, enabled: Boolean, updatedAt: Long)
-
     @Query("SELECT COUNT(*) FROM notes")
     suspend fun countNotes(): Int
-
-    @Query("SELECT COUNT(*) FROM css_snippets")
-    suspend fun countSnippets(): Int
 
     @Query("DELETE FROM note_links")
     suspend fun clearAllLinks()
@@ -142,14 +116,10 @@ interface VaultDao {
     @Query("DELETE FROM notes")
     suspend fun clearAllNotes()
 
-    @Query("DELETE FROM css_snippets")
-    suspend fun clearAllSnippets()
-
     @Transaction
     suspend fun clearIndexTables() {
         clearAllLinks()
         clearAllTags()
         clearAllNotes()
-        clearAllSnippets()
     }
 }

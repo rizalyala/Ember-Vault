@@ -6,7 +6,6 @@ import android.webkit.MimeTypeMap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.BacklinkRow
-import com.example.data.local.CssSnippetEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
 import com.example.data.local.VaultDatabase
@@ -14,11 +13,11 @@ import com.example.data.parser.MarkdownParser
 import com.example.data.parser.ShareCaptureDestination
 import com.example.data.parser.TemplateItem
 import com.example.data.parser.TemplateResolver
-import com.example.data.repository.SnippetRepository
 import com.example.data.repository.VaultRepository
 import com.example.data.storage.AppPreferences
 import com.example.data.storage.AppThemeMode
 import com.example.data.storage.EditorTextScale
+import com.example.data.storage.FolderTreeEngine
 import com.example.data.storage.HistoryManager
 import com.example.data.storage.NoteSortOrder
 import com.example.data.storage.NoteViewMode
@@ -38,6 +37,7 @@ import com.example.data.storage.VaultProfile
 import com.example.data.storage.VaultRegistryStore
 import com.example.data.storage.VaultStorageMode
 import com.example.ui.state.EditorMode
+import com.example.ui.state.GraphColorGroup
 import com.example.ui.state.GraphFilterState
 import com.example.ui.state.VaultUiState
 import com.example.ui.state.WorkspaceDestination
@@ -59,6 +59,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,7 +76,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val trashManager = TrashManager(fileManager)
     private val historyManager = HistoryManager(fileManager)
     private val vaultRepo = VaultRepository(dao, fileManager)
-    private val snippetRepo = SnippetRepository(dao, fileManager)
     private val syncPrefs = SyncPreferences(application)
     private val vaultRegistry = VaultRegistryStore(application)
     private val safSyncManager = SafSyncManager(application, fileManager)
@@ -85,12 +86,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
 
     val allLinks: StateFlow<List<NoteLinkEntity>> = vaultRepo.allLinks
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val allSnippets: StateFlow<List<CssSnippetEntity>> = snippetRepo.allSnippets
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val enabledSnippets: StateFlow<List<CssSnippetEntity>> = snippetRepo.enabledSnippets
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val activeNoteIdFlow = _uiState.map { it.activeNote?.id to it.activeNote?.normalizedTitle }
@@ -113,6 +108,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private var quickSearchJob: Job? = null
     private var autoSyncJob: Job? = null
     private var healthJob: Job? = null
+    private var catalogJob: Job? = null
     private val syncMutex = Mutex()
     private var lastAutoSyncAttemptMs: Long = 0L
 
@@ -120,33 +116,30 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val legacySettings = syncPrefs.settingsFlow.first()
             val initialNotes = dao.countNotes()
-            val initialSnippets = dao.countSnippets()
+            val savedGraphJson = syncPrefs.graphSettingsJsonFlow.first()
+            val restoredGraphSettings = decodeGraphSettings(savedGraphJson)
             val activeProfile = vaultRegistry.loadOrMigrate(
                 legacySyncSettings = legacySettings,
-                initialNoteCount = initialNotes,
-                initialSnippetCount = initialSnippets
+                initialNoteCount = initialNotes
             )
             fileManager.switchToVault(activeProfile)
 
             vaultRepo.ensureStarterVaultIfEmpty()
-            if (activeProfile.usesLegacyRoot) {
-                snippetRepo.ensureStarterSnippetsIfEmpty()
-            } else {
-                snippetRepo.reloadFromActiveVault()
-            }
             syncPrefs.markSeeded()
             trashManager.purgeExpired()
             refreshFolders()
             refreshTrash()
             refreshTemplates()
             refreshVaultHealth()
+            refreshPropertyCatalog()
             _uiState.update {
                 it.copy(
                     isInitialized = true,
                     vaults = vaultRegistry.profilesFlow.value,
                     activeVault = activeProfile,
                     syncSettings = activeProfile.toSyncSettings(),
-                    vaultPathDisplay = vaultRepo.getVaultPathDisplay()
+                    vaultPathDisplay = vaultRepo.getVaultPathDisplay(),
+                    graphFilter = restoredGraphSettings
                 )
             }
 
@@ -169,19 +162,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // Observe notes, tags, snippets count, and app preferences continuously
+            // Observe notes, tags, and app preferences continuously
             launch {
                 var lastNotePaths: Set<String> = emptySet()
                 combine(
                     vaultRepo.allNotes,
                     vaultRepo.tagCounts,
                     vaultRepo.allNoteTags,
-                    syncPrefs.appPreferencesFlow,
-                    snippetRepo.allSnippets
-                ) { notes, tags, noteTags, appPrefs, snippets ->
+                    syncPrefs.appPreferencesFlow
+                ) { notes, tags, noteTags, appPrefs ->
                     val tagMap = noteTags.groupBy({ it.noteId }, { it.tag })
                         .mapValues { it.value.toSet() }
-                    VaultDataBundle(notes, tags, tagMap, appPrefs, snippets.size)
+                    VaultDataBundle(notes, tags, tagMap, appPrefs)
                 }.collect { bundle ->
                     val notePaths = bundle.notes.map { it.relativePath }.toSet()
                     _uiState.update { current ->
@@ -197,12 +189,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     vaultRegistry.currentActiveVault?.let { av ->
-                        if (av.noteCount != bundle.notes.size || av.snippetCount != bundle.snippetCount) {
+                        if (av.noteCount != bundle.notes.size) {
                             vaultRegistry.updateProfile(av.id) {
-                                it.copy(
-                                    noteCount = bundle.notes.size,
-                                    snippetCount = bundle.snippetCount
-                                )
+                                it.copy(noteCount = bundle.notes.size)
                             }
                         }
                     }
@@ -212,6 +201,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         refreshTemplates()
                     }
                     refreshVaultHealth()
+                    refreshPropertyCatalog()
                 }
             }
         }
@@ -237,6 +227,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         healthJob = viewModelScope.launch {
             val report = vaultRepo.analyzeVaultHealth()
             _uiState.update { it.copy(healthReport = report) }
+        }
+    }
+
+    fun refreshPropertyCatalog() {
+        catalogJob?.cancel()
+        catalogJob = viewModelScope.launch {
+            val catalog = vaultRepo.buildPropertyCatalog()
+            _uiState.update { it.copy(propertyCatalog = catalog) }
         }
     }
 
@@ -455,11 +453,194 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createFolder(folderPath: String) {
+        val cleanPath = FolderTreeEngine.normalizePath(folderPath)
+        if (cleanPath.isEmpty()) return
         viewModelScope.launch {
-            val ok = vaultRepo.createFolder(folderPath)
+            val ok = vaultRepo.createFolder(cleanPath)
             if (ok) {
                 refreshFolders()
-                postMessage("Created folder \"$folderPath\"")
+                postMessage("Created folder \"${FolderTreeEngine.leafName(cleanPath)}\"")
+            } else {
+                postMessage("Could not create folder")
+            }
+        }
+    }
+
+    fun createSubfolder(parentFolderPath: String, rawChildName: String) {
+        val cleanParent = FolderTreeEngine.normalizePath(parentFolderPath)
+        val segments = rawChildName.replace('\\', '/')
+            .split('/')
+            .map { FolderTreeEngine.sanitizeFolderSegment(it) }
+            .filter { it.isNotEmpty() }
+        if (segments.isEmpty()) {
+            postMessage("Folder name is invalid")
+            return
+        }
+        val fullPath = if (cleanParent.isEmpty()) {
+            segments.joinToString("/")
+        } else {
+            "$cleanParent/${segments.joinToString("/")}"
+        }
+        viewModelScope.launch {
+            val ok = vaultRepo.createFolder(fullPath)
+            if (ok) {
+                refreshFolders()
+                postMessage("Created subfolder \"${FolderTreeEngine.leafName(fullPath)}\"")
+            } else {
+                postMessage("Could not create subfolder")
+            }
+        }
+    }
+
+    fun moveFolder(sourceFolderPath: String, targetParentFolderPath: String) {
+        viewModelScope.launch {
+            val cleanSource = FolderTreeEngine.normalizePath(sourceFolderPath)
+            if (cleanSource.isEmpty()) return@launch
+            val active = _uiState.value.activeNote
+            if (active != null && FolderTreeEngine.isSameOrDescendant(active.folderPath, cleanSource)) {
+                flushPendingSaveNow()
+            }
+            val oldPaths = _uiState.value.notes
+                .filter { FolderTreeEngine.isSameOrDescendant(it.folderPath, cleanSource) }
+                .map { it.relativePath }
+
+            when (val result = vaultRepo.moveFolder(cleanSource, targetParentFolderPath)) {
+                is VaultRepository.FolderMoveResult.NoOp -> return@launch
+                is VaultRepository.FolderMoveResult.CycleBlocked -> {
+                    postMessage("Can't move a folder into itself or a subfolder")
+                    return@launch
+                }
+                is VaultRepository.FolderMoveResult.NameCollision -> {
+                    postMessage("A folder named \"${result.folderName}\" already exists there")
+                    return@launch
+                }
+                is VaultRepository.FolderMoveResult.InvalidPath,
+                is VaultRepository.FolderMoveResult.Failed -> {
+                    postMessage("Could not move folder")
+                    return@launch
+                }
+                is VaultRepository.FolderMoveResult.Success -> {
+                    if (_uiState.value.syncSettings.isVaultLocked && oldPaths.isNotEmpty()) {
+                        safSyncManager.clearRemoteDeletes(result.updatedNotes.map { it.relativePath })
+                        safSyncManager.queueRemoteDeletes(oldPaths)
+                    }
+                    val updatedById = result.updatedNotes.associateBy { it.id }
+                    _uiState.update { current ->
+                        val updatedActive = current.activeNote?.let { updatedById[it.id] ?: it }
+                        val updatedFilter = current.activeFolderFilter?.let { filter ->
+                            FolderTreeEngine.rewritePathForFolderMove(
+                                path = filter,
+                                oldFolderPath = result.oldFolderPath,
+                                newFolderPath = result.newFolderPath
+                            )
+                        }
+                        current.copy(
+                            activeNote = updatedActive,
+                            activeFolderFilter = updatedFilter
+                        )
+                    }
+                    refreshFolders()
+                    refreshVaultHealth()
+                    scheduleAutoSyncAfterEdit()
+                    val destParent = FolderTreeEngine.parentPath(result.newFolderPath)
+                    val destLabel = if (destParent.isEmpty()) "root" else FolderTreeEngine.leafName(destParent)
+                    postMessage("Moved \"${FolderTreeEngine.leafName(result.newFolderPath)}\" to $destLabel")
+                }
+            }
+        }
+    }
+
+    fun duplicateNote(note: NoteEntity) {
+        viewModelScope.launch {
+            if (_uiState.value.activeNote?.id == note.id) {
+                flushPendingSaveNow()
+            }
+            val currentNote = if (_uiState.value.activeNote?.id == note.id) {
+                _uiState.value.activeNote ?: note
+            } else note
+            val copy = vaultRepo.duplicateNote(currentNote)
+            if (copy == null) {
+                postMessage("Could not duplicate \"${currentNote.title}\"")
+                return@launch
+            }
+            if (_uiState.value.syncSettings.isVaultLocked) {
+                safSyncManager.clearRemoteDeletes(listOf(copy.relativePath))
+            }
+            refreshFolders()
+            refreshVaultHealth()
+            scheduleAutoSyncAfterEdit()
+            postMessage("Duplicated as \"${copy.title}\"")
+        }
+    }
+
+    fun batchMoveNotes(noteIds: Set<String>, targetFolderPath: String) {
+        if (noteIds.isEmpty()) return
+        viewModelScope.launch {
+            val cleanTarget = FolderTreeEngine.normalizePath(targetFolderPath)
+            val activeId = _uiState.value.activeNote?.id
+            if (activeId != null && noteIds.contains(activeId)) {
+                flushPendingSaveNow()
+            }
+            val targets = _uiState.value.notes.filter {
+                noteIds.contains(it.id) && it.folderPath != cleanTarget
+            }
+            if (targets.isEmpty()) {
+                postMessage("Selected notes are already there")
+                return@launch
+            }
+            val movedPairs = vaultRepo.moveNotesToFolder(targets, cleanTarget)
+            if (movedPairs.isEmpty()) {
+                postMessage("Could not move selected notes")
+                return@launch
+            }
+            if (_uiState.value.syncSettings.isVaultLocked) {
+                safSyncManager.clearRemoteDeletes(movedPairs.map { it.second.relativePath })
+                safSyncManager.queueRemoteDeletes(movedPairs.map { it.first.relativePath })
+            }
+            val updatedById = movedPairs.associate { it.second.id to it.second }
+            _uiState.update { current ->
+                current.copy(
+                    activeNote = current.activeNote?.let { updatedById[it.id] ?: it }
+                )
+            }
+            refreshFolders()
+            refreshVaultHealth()
+            scheduleAutoSyncAfterEdit()
+            val destLabel = if (cleanTarget.isEmpty()) "root" else FolderTreeEngine.leafName(cleanTarget)
+            val count = movedPairs.size
+            postMessage("Moved $count note${if (count == 1) "" else "s"} to $destLabel")
+        }
+    }
+
+    fun batchDeleteNotes(noteIds: Set<String>) {
+        if (noteIds.isEmpty()) return
+        val active = _uiState.value.activeNote
+        if (active != null && noteIds.contains(active.id)) {
+            saveJob?.cancel()
+            saveJob = null
+        }
+        viewModelScope.launch {
+            val targets = _uiState.value.notes.filter { noteIds.contains(it.id) }
+            if (targets.isEmpty()) return@launch
+            val trashed = vaultRepo.moveNotesToTrash(targets, trashManager)
+            if (_uiState.value.syncSettings.isVaultLocked) {
+                safSyncManager.queueRemoteDeletes(targets.map { it.relativePath })
+            }
+            refreshTrash()
+            refreshFolders()
+            refreshVaultHealth()
+            scheduleAutoSyncAfterEdit()
+            val activeDeleted = active != null && noteIds.contains(active.id)
+            val count = trashed.size
+            val msg = "Moved $count note${if (count == 1) "" else "s"} to Trash"
+            _uiState.update { current ->
+                current.copy(
+                    activeNote = if (activeDeleted) null else current.activeNote,
+                    activeNoteContent = if (activeDeleted) "" else current.activeNoteContent,
+                    destination = if (activeDeleted) WorkspaceDestination.NOTES else current.destination,
+                    snackbarMessage = msg,
+                    snackbarUndoTrashEntry = trashed.singleOrNull()
+                )
             }
         }
     }
@@ -472,11 +653,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val currentNote = if (_uiState.value.activeNote?.id == note.id) {
                 _uiState.value.activeNote ?: note
             } else note
-            val cleanTarget = targetFolderPath.replace('\\', '/')
-                .split('/')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && it != "." && it != ".." }
-                .joinToString("/")
+            val cleanTarget = FolderTreeEngine.normalizePath(targetFolderPath)
             if (cleanTarget == currentNote.folderPath) return@launch
 
             val updated = vaultRepo.moveNoteToFolder(currentNote, cleanTarget)
@@ -929,50 +1106,104 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Graph Filters
+    // Graph Filters & Persisted Display/Force/Color Group Settings
     fun updateGraphFilter(transform: (GraphFilterState) -> GraphFilterState) {
-        _uiState.update { it.copy(graphFilter = transform(it.graphFilter)) }
-    }
-
-    // CSS Snippets
-    fun toggleSnippet(snippet: CssSnippetEntity, enabled: Boolean) {
-        viewModelScope.launch {
-            snippetRepo.toggleSnippet(snippet.id, enabled)
+        var updated: GraphFilterState? = null
+        var previous: GraphFilterState? = null
+        _uiState.update { current ->
+            previous = current.graphFilter
+            val next = transform(current.graphFilter)
+            updated = next
+            current.copy(graphFilter = next)
+        }
+        val prev = previous
+        val next = updated
+        if (prev != null && next != null && hasPersistableGraphChange(prev, next)) {
+            viewModelScope.launch {
+                syncPrefs.saveGraphSettingsJson(encodeGraphSettings(next))
+            }
         }
     }
 
-    fun createSnippet(name: String, description: String, cssContent: String) {
-        viewModelScope.launch {
-            snippetRepo.createSnippet(name, description, cssContent)
-            postMessage("Saved snippet \"$name\"")
-        }
+    private fun hasPersistableGraphChange(a: GraphFilterState, b: GraphFilterState): Boolean {
+        return a.showOrphans != b.showOrphans ||
+            a.showUnresolved != b.showUnresolved ||
+            a.showLabels != b.showLabels ||
+            a.showTags != b.showTags ||
+            a.showArrows != b.showArrows ||
+            a.textFadeThreshold != b.textFadeThreshold ||
+            a.nodeSizeScale != b.nodeSizeScale ||
+            a.linkThicknessScale != b.linkThicknessScale ||
+            a.centerForce != b.centerForce ||
+            a.repelForce != b.repelForce ||
+            a.linkForce != b.linkForce ||
+            a.linkDistance != b.linkDistance ||
+            a.colorGroups != b.colorGroups
     }
 
-    fun saveSnippet(snippet: CssSnippetEntity) {
-        viewModelScope.launch {
-            snippetRepo.saveSnippet(snippet)
-            postMessage("Updated \"${snippet.name}\"")
+    private fun encodeGraphSettings(f: GraphFilterState): String {
+        val groups = JSONArray()
+        f.colorGroups.forEach { g ->
+            groups.put(
+                JSONObject().apply {
+                    put("id", g.id)
+                    put("query", g.query)
+                    put("colorKey", g.colorKey)
+                }
+            )
         }
+        return JSONObject().apply {
+            put("showOrphans", f.showOrphans)
+            put("showUnresolved", f.showUnresolved)
+            put("showLabels", f.showLabels)
+            put("showTags", f.showTags)
+            put("showArrows", f.showArrows)
+            put("textFadeThreshold", f.textFadeThreshold.toDouble())
+            put("nodeSizeScale", f.nodeSizeScale.toDouble())
+            put("linkThicknessScale", f.linkThicknessScale.toDouble())
+            put("centerForce", f.centerForce.toDouble())
+            put("repelForce", f.repelForce.toDouble())
+            put("linkForce", f.linkForce.toDouble())
+            put("linkDistance", f.linkDistance.toDouble())
+            put("colorGroups", groups)
+        }.toString()
     }
 
-    fun duplicateSnippet(snippet: CssSnippetEntity) {
-        viewModelScope.launch {
-            snippetRepo.duplicateSnippet(snippet)
-            postMessage("Duplicated \"${snippet.name}\"")
-        }
-    }
-
-    fun deleteSnippet(snippet: CssSnippetEntity) {
-        viewModelScope.launch {
-            snippetRepo.deleteSnippet(snippet)
-            postMessage("Deleted \"${snippet.name}\"")
-        }
-    }
-
-    fun moveSnippet(snippet: CssSnippetEntity, moveUp: Boolean) {
-        viewModelScope.launch {
-            snippetRepo.moveSnippet(snippet, moveUp)
-        }
+    private fun decodeGraphSettings(json: String?): GraphFilterState {
+        if (json.isNullOrBlank()) return GraphFilterState()
+        return runCatching {
+            val obj = JSONObject(json)
+            val arr = obj.optJSONArray("colorGroups") ?: JSONArray()
+            val groups = buildList {
+                for (i in 0 until arr.length()) {
+                    val g = arr.optJSONObject(i) ?: continue
+                    val query = g.optString("query").trim()
+                    if (query.isEmpty()) continue
+                    add(
+                        GraphColorGroup(
+                            id = g.optString("id", "g_$i"),
+                            query = query,
+                            colorKey = g.optString("colorKey", "amber")
+                        )
+                    )
+                }
+            }
+            GraphFilterState(
+                showOrphans = obj.optBoolean("showOrphans", true),
+                showUnresolved = obj.optBoolean("showUnresolved", true),
+                showLabels = obj.optBoolean("showLabels", true),
+                showTags = obj.optBoolean("showTags", false),
+                showArrows = obj.optBoolean("showArrows", false),
+                textFadeThreshold = obj.optDouble("textFadeThreshold", 0.55).toFloat().coerceIn(0.2f, 2.2f),
+                nodeSizeScale = obj.optDouble("nodeSizeScale", 1.0).toFloat().coerceIn(0.6f, 1.8f),
+                linkThicknessScale = obj.optDouble("linkThicknessScale", 1.0).toFloat().coerceIn(0.5f, 2.2f),
+                centerForce = obj.optDouble("centerForce", 0.58).toFloat().coerceIn(0.1f, 1.5f),
+                repelForce = obj.optDouble("repelForce", 1.0).toFloat().coerceIn(0.4f, 2.2f),
+                linkForce = obj.optDouble("linkForce", 1.0).toFloat().coerceIn(0.3f, 2.2f),
+                linkDistance = obj.optDouble("linkDistance", 148.0).toFloat().coerceIn(70f, 260f),
+                colorGroups = groups
+            )
+        }.getOrDefault(GraphFilterState())
     }
 
     // Multi-Vault Management & Obsidian Vault Import
@@ -1001,22 +1232,23 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         unlinkedJob?.cancel()
         quickSearchJob?.cancel()
         healthJob?.cancel()
+        catalogJob?.cancel()
         lastAutoSyncAttemptMs = 0L
 
         val activated = vaultRegistry.setActiveVault(target.id) ?: target
         fileManager.switchToVault(activated)
         dao.clearIndexTables()
         vaultRepo.rebuildFullIndex()
-        val loadedSnippets = snippetRepo.reloadFromActiveVault()
         val loadedNotes = dao.countNotes()
         vaultRegistry.updateProfile(activated.id) {
-            it.copy(noteCount = loadedNotes, snippetCount = loadedSnippets)
+            it.copy(noteCount = loadedNotes)
         }
         trashManager.purgeExpired()
         refreshFolders()
         refreshTrash()
         refreshTemplates()
         refreshVaultHealth()
+        refreshPropertyCatalog()
 
         _uiState.update { current ->
             val nextDest = when {
@@ -1032,7 +1264,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 searchQuery = "",
                 activeTagFilter = null,
                 activeFolderFilter = null,
-                graphFilter = GraphFilterState(),
+                graphFilter = current.graphFilter.copy(
+                    localOnly = false,
+                    searchQuery = "",
+                    tagFilter = null,
+                    folderFilter = null
+                ),
                 isSaving = false,
                 isSyncing = false,
                 lastSyncReport = null,
@@ -1095,19 +1332,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 StarterContent.starterNotesFor(cleanName).forEach { starter ->
                     fileManager.writeNoteFor(profile, starter.relativePath, starter.content)
                 }
-                val snippetManifest = StarterContent.snippets.map { starter ->
-                    fileManager.writeSnippetFor(profile, starter.fileName, starter.cssContent)
-                    com.example.data.storage.SnippetManifestEntry(
-                        id = "${id}_${starter.id}",
-                        name = starter.name,
-                        description = starter.description,
-                        fileName = starter.fileName,
-                        isEnabled = starter.isEnabled,
-                        sortOrder = starter.sortOrder,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                }
-                fileManager.writeSnippetManifest(snippetManifest, profile)
             }
 
             vaultRegistry.addProfile(profile, makeActive = false)
@@ -1195,9 +1419,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 vaultRegistry.addProfile(
                     targetProfile.copy(
                         noteCount = result.notesImported,
-                        snippetCount = result.snippetsImported,
                         lastSyncSummary = if (linkAndSync) {
-                            "Imported ${result.notesImported} notes · ${result.snippetsImported} snippets"
+                            "Imported ${result.notesImported} notes"
                         } else {
                             "App-private vault"
                         }
@@ -1206,10 +1429,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 switchToVaultInternal(targetProfile, navigateToNotes = true)
                 _uiState.update { it.copy(vaultImportState = VaultImportState.Idle) }
-                val snippetPart = if (result.snippetsImported > 0) {
-                    " · ${result.snippetsImported} CSS snippet${if (result.snippetsImported == 1) "" else "s"}"
-                } else ""
-                postMessage("Imported ${result.notesImported} notes$snippetPart into \"$cleanName\"")
+                postMessage("Imported ${result.notesImported} notes into \"$cleanName\"")
             }.onFailure { err ->
                 fileManager.deleteVaultFiles(targetProfile)
                 _uiState.update {
@@ -1685,7 +1905,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     out.use { stream ->
                         VaultBackupExporter.exportVaultToZip(
                             vaultRoot = fileManager.vaultRootFor(profile),
-                            snippetsRoot = fileManager.snippetsRootFor(profile),
                             outputStream = stream
                         )
                     }
@@ -1696,9 +1915,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     add("${summary.noteCount} note${if (summary.noteCount == 1) "" else "s"}")
                     if (summary.attachmentCount > 0) {
                         add("${summary.attachmentCount} image${if (summary.attachmentCount == 1) "" else "s"}")
-                    }
-                    if (summary.snippetCount > 0) {
-                        add("${summary.snippetCount} snippet${if (summary.snippetCount == 1) "" else "s"}")
                     }
                 }.joinToString(" · ")
                 postMessage("Exported \"${profile.name}\" ($parts)")
@@ -1734,6 +1950,5 @@ private data class VaultDataBundle(
     val notes: List<NoteEntity>,
     val tags: List<com.example.data.local.TagCount>,
     val tagMap: Map<String, Set<String>>,
-    val appPrefs: AppPreferences,
-    val snippetCount: Int
+    val appPrefs: AppPreferences
 )

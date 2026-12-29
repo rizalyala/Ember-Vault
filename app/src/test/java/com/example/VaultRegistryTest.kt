@@ -30,8 +30,7 @@ class VaultRegistryTest {
 
         val migrated = store.loadOrMigrate(
             legacySyncSettings = SyncSettings(),
-            initialNoteCount = 7,
-            initialSnippetCount = 4
+            initialNoteCount = 7
         )
 
         assertEquals(VaultRegistryStore.DEFAULT_VAULT_ID, migrated.id)
@@ -39,7 +38,6 @@ class VaultRegistryTest {
         assertEquals(VaultStorageMode.PRIVATE, migrated.storageMode)
         assertTrue(migrated.usesLegacyRoot)
         assertEquals(7, migrated.noteCount)
-        assertEquals(4, migrated.snippetCount)
         assertTrue(file.exists())
     }
 
@@ -57,7 +55,7 @@ class VaultRegistryTest {
             lastSyncSummary = "3 pushed"
         )
 
-        val migrated = store.loadOrMigrate(legacy, initialNoteCount = 12, initialSnippetCount = 2)
+        val migrated = store.loadOrMigrate(legacy, initialNoteCount = 12)
 
         assertEquals("Obsidian", migrated.name)
         assertEquals(VaultStorageMode.LINKED_FOLDER, migrated.storageMode)
@@ -73,7 +71,7 @@ class VaultRegistryTest {
     fun addSwitchUpdateRenameAndPersistAcrossReload() {
         val file = tempRegistryFile()
         val store = VaultRegistryStore(file)
-        store.loadOrMigrate(SyncSettings(), initialNoteCount = 3, initialSnippetCount = 4)
+        store.loadOrMigrate(SyncSettings(), initialNoteCount = 3)
 
         val research = VaultProfile(
             id = store.generateVaultId(),
@@ -82,8 +80,7 @@ class VaultRegistryTest {
             usesLegacyRoot = false,
             syncTreeUri = "content://tree/research",
             syncDisplayName = "Research",
-            noteCount = 18,
-            snippetCount = 2
+            noteCount = 18
         )
         store.addProfile(research, makeActive = true)
 
@@ -94,7 +91,7 @@ class VaultRegistryTest {
         store.updateProfile(research.id) { it.copy(name = "Lab Archive") }
 
         val reloaded = VaultRegistryStore(file)
-        val activeAfterReload = reloaded.loadOrMigrate(SyncSettings(), 0, 0)
+        val activeAfterReload = reloaded.loadOrMigrate(SyncSettings(), 0)
         assertEquals(research.id, activeAfterReload.id)
         assertEquals("Lab Archive", activeAfterReload.name)
         assertEquals(2, reloaded.profilesFlow.value.size)
@@ -104,7 +101,7 @@ class VaultRegistryTest {
     fun removeProfile_switchesToRemainingMostRecentVault() {
         val file = tempRegistryFile()
         val store = VaultRegistryStore(file)
-        val first = store.loadOrMigrate(SyncSettings(), initialNoteCount = 2, initialSnippetCount = 1)
+        val first = store.loadOrMigrate(SyncSettings(), initialNoteCount = 2)
         val second = VaultProfile(
             id = "v_second",
             name = "Second Vault",

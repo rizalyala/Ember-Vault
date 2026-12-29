@@ -27,7 +27,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFolderUpload
@@ -490,22 +489,6 @@ private fun VaultProfileCard(
                     )
                     Text(
                         text = "${profile.noteCount} note${if (profile.noteCount == 1) "" else "s"}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.inkSecondary
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Code,
-                        contentDescription = null,
-                        tint = palette.inkMuted,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "${profile.snippetCount} snippet${if (profile.snippetCount == 1) "" else "s"}",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.inkSecondary
                     )

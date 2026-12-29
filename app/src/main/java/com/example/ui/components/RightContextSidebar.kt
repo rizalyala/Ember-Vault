@@ -77,7 +77,6 @@ import com.example.ui.theme.UmberMuted
 fun RightContextSidebarContent(
     state: VaultUiState,
     allLinks: List<NoteLinkEntity>,
-    activeSnippetsCount: Int,
     outgoingLinks: List<NoteLinkEntity>,
     backlinks: List<BacklinkRow>,
     unlinkedMentions: List<UnlinkedMention>,
@@ -357,7 +356,6 @@ fun RightContextSidebarContent(
                                 MiniStatTile("Notes", state.notes.size.toString(), Modifier.weight(1f))
                                 MiniStatTile("Links", allLinks.size.toString(), Modifier.weight(1f))
                                 MiniStatTile("Tags", state.tags.size.toString(), Modifier.weight(1f))
-                                MiniStatTile("CSS", activeSnippetsCount.toString(), Modifier.weight(1f))
                             }
                         }
                     }

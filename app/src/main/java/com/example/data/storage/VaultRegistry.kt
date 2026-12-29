@@ -27,8 +27,7 @@ data class VaultProfile(
     val lastSyncTime: Long = 0L,
     val lastSyncSummary: String = "Not synced yet",
     val lastOpenedAt: Long = System.currentTimeMillis(),
-    val noteCount: Int = 0,
-    val snippetCount: Int = 0
+    val noteCount: Int = 0
 ) {
     val isLinked: Boolean
         get() = storageMode == VaultStorageMode.LINKED_FOLDER && !syncTreeUri.isNullOrBlank()
@@ -59,8 +58,6 @@ data class VaultScanPreview(
     val suggestedName: String,
     val markdownCount: Int,
     val folderCount: Int,
-    val cssSnippetFiles: List<String>,
-    val enabledSnippetNames: Set<String>,
     val duplicateExistingVaultId: String? = null,
     val duplicateExistingVaultName: String? = null
 )
@@ -72,16 +69,6 @@ sealed class VaultImportState {
     data class Importing(val statusLabel: String) : VaultImportState()
     data class Error(val message: String) : VaultImportState()
 }
-
-data class SnippetManifestEntry(
-    val id: String,
-    val name: String,
-    val description: String,
-    val fileName: String,
-    val isEnabled: Boolean,
-    val sortOrder: Int,
-    val updatedAt: Long
-)
 
 /**
  * Persists EmberVault's multi-vault registry atomically as JSON in app-private storage.
@@ -108,8 +95,7 @@ class VaultRegistryStore(private val storageFile: File) {
      */
     fun loadOrMigrate(
         legacySyncSettings: SyncSettings,
-        initialNoteCount: Int,
-        initialSnippetCount: Int
+        initialNoteCount: Int
     ): VaultProfile = synchronized(lock) {
         val loaded = readFromDisk()
         if (loaded != null && loaded.first.isNotEmpty()) {
@@ -138,8 +124,7 @@ class VaultRegistryStore(private val storageFile: File) {
             lastSyncTime = legacySyncSettings.lastSyncTime,
             lastSyncSummary = legacySyncSettings.lastSyncSummary,
             lastOpenedAt = System.currentTimeMillis(),
-            noteCount = initialNoteCount,
-            snippetCount = initialSnippetCount
+            noteCount = initialNoteCount
         )
         _profiles.value = listOf(initialProfile)
         _activeVaultId.value = initialProfile.id
@@ -240,8 +225,7 @@ class VaultRegistryStore(private val storageFile: File) {
                             lastSyncTime = obj.optLong("lastSyncTime", 0L),
                             lastSyncSummary = obj.optString("lastSyncSummary", "Not synced yet"),
                             lastOpenedAt = obj.optLong("lastOpenedAt", System.currentTimeMillis()),
-                            noteCount = obj.optInt("noteCount", 0),
-                            snippetCount = obj.optInt("snippetCount", 0)
+                            noteCount = obj.optInt("noteCount", 0)
                         )
                     )
                 }
@@ -269,7 +253,6 @@ class VaultRegistryStore(private val storageFile: File) {
                     put("lastSyncSummary", p.lastSyncSummary)
                     put("lastOpenedAt", p.lastOpenedAt)
                     put("noteCount", p.noteCount)
-                    put("snippetCount", p.snippetCount)
                 }
             )
         }

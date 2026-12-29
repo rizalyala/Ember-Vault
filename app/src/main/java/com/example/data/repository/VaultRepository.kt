@@ -6,11 +6,14 @@ import com.example.data.local.NoteLinkEntity
 import com.example.data.local.NoteTagEntity
 import com.example.data.local.TagCount
 import com.example.data.local.VaultDao
+import com.example.data.parser.FrontmatterCodec
 import com.example.data.parser.MarkdownParser
 import com.example.data.parser.TemplateItem
 import com.example.data.parser.TemplateResolver
 import com.example.data.parser.VaultHealthAnalyzer
 import com.example.data.parser.VaultHealthReport
+import com.example.data.parser.VaultPropertyCatalog
+import com.example.data.storage.FolderTreeEngine
 import com.example.data.storage.TrashEntry
 import com.example.data.storage.TrashManager
 import com.example.data.storage.VaultFileManager
@@ -167,6 +170,140 @@ class VaultRepository(
             }
             updated
         }
+
+    suspend fun moveNotesToFolder(
+        notes: List<NoteEntity>,
+        targetFolderPath: String
+    ): List<Pair<NoteEntity, NoteEntity>> = withContext(Dispatchers.IO) {
+        val moved = mutableListOf<Pair<NoteEntity, NoteEntity>>()
+        for (note in notes) {
+            val updated = moveNoteToFolder(note, targetFolderPath)
+            if (updated.relativePath != note.relativePath) {
+                moved.add(note to updated)
+            }
+        }
+        moved
+    }
+
+    suspend fun duplicateNote(note: NoteEntity): NoteEntity? = withContext(Dispatchers.IO) {
+        if (!fileManager.exists(note.relativePath)) return@withContext null
+        val content = fileManager.readNote(note.relativePath)
+        val cleanFolder = fileManager.normalizeRelativePath(note.folderPath)
+        val existingSiblingTitlesLower = dao.getAllNotes()
+            .filter { fileManager.normalizeRelativePath(it.folderPath) == cleanFolder }
+            .map { it.title.lowercase(Locale.ROOT) }
+            .toMutableSet()
+
+        var copyTitle = MarkdownParser.sanitizeFileName(
+            FolderTreeEngine.nextDuplicateTitle(note.title, existingSiblingTitlesLower)
+        )
+        while (fileManager.exists(buildRelativePath(cleanFolder, copyTitle))) {
+            existingSiblingTitlesLower.add(copyTitle.lowercase(Locale.ROOT))
+            copyTitle = MarkdownParser.sanitizeFileName(
+                FolderTreeEngine.nextDuplicateTitle(note.title, existingSiblingTitlesLower)
+            )
+        }
+
+        val relPath = buildRelativePath(cleanFolder, copyTitle)
+        val file = fileManager.writeNote(relPath, content)
+        indexSingleNote(
+            id = UUID.randomUUID().toString(),
+            relativePath = relPath,
+            title = copyTitle,
+            folderPath = cleanFolder,
+            content = content,
+            modifiedAt = file.lastModified(),
+            isPinned = false
+        )
+    }
+
+    sealed class FolderMoveResult {
+        data class Success(
+            val oldFolderPath: String,
+            val newFolderPath: String,
+            val updatedNotes: List<NoteEntity>
+        ) : FolderMoveResult()
+        data object NoOp : FolderMoveResult()
+        data object InvalidPath : FolderMoveResult()
+        data object CycleBlocked : FolderMoveResult()
+        data class NameCollision(val targetPath: String, val folderName: String) : FolderMoveResult()
+        data object Failed : FolderMoveResult()
+    }
+
+    suspend fun moveFolder(
+        sourceFolderPath: String,
+        targetParentFolderPath: String
+    ): FolderMoveResult = withContext(Dispatchers.IO) {
+        val cleanOld = fileManager.normalizeRelativePath(sourceFolderPath)
+        val cleanTargetParent = fileManager.normalizeRelativePath(targetParentFolderPath)
+        if (cleanOld.isEmpty()) return@withContext FolderMoveResult.InvalidPath
+
+        if (cleanTargetParent.isNotEmpty() &&
+            FolderTreeEngine.isSameOrDescendant(cleanTargetParent, cleanOld)
+        ) {
+            return@withContext FolderMoveResult.CycleBlocked
+        }
+
+        val cleanNew = FolderTreeEngine.targetFolderPathAfterMove(cleanOld, cleanTargetParent)
+        if (cleanNew.isEmpty()) return@withContext FolderMoveResult.InvalidPath
+        if (cleanNew == cleanOld) return@withContext FolderMoveResult.NoOp
+
+        val allNotes = dao.getAllNotes()
+        val allFolders = getAllFolders()
+        val targetAlreadyExists = fileManager.exists(cleanNew) ||
+            allFolders.any { it.equals(cleanNew, ignoreCase = true) } ||
+            allNotes.any {
+                it.folderPath.equals(cleanNew, ignoreCase = true) ||
+                    it.folderPath.lowercase(Locale.ROOT).startsWith("${cleanNew.lowercase(Locale.ROOT)}/")
+            }
+        if (targetAlreadyExists) {
+            return@withContext FolderMoveResult.NameCollision(
+                targetPath = cleanNew,
+                folderName = FolderTreeEngine.leafName(cleanNew)
+            )
+        }
+
+        val affectedNotes = allNotes.filter {
+            it.folderPath == cleanOld || it.folderPath.startsWith("$cleanOld/")
+        }
+
+        val dirMoved = fileManager.renameFolder(cleanOld, cleanNew)
+        if (!dirMoved && affectedNotes.isEmpty()) {
+            return@withContext FolderMoveResult.Failed
+        }
+
+        val updatedNotes = mutableListOf<NoteEntity>()
+        for (note in affectedNotes) {
+            val newFolder = FolderTreeEngine.rewritePathForFolderMove(note.folderPath, cleanOld, cleanNew)
+            val newRelPath = buildRelativePath(newFolder, note.title)
+            if (!dirMoved) {
+                fileManager.ensureFolder(newFolder)
+                val noteMoved = fileManager.renameNote(note.relativePath, newRelPath)
+                if (!noteMoved) continue
+            }
+            val content = fileManager.readNote(newRelPath)
+            val updated = indexSingleNote(
+                id = note.id,
+                relativePath = newRelPath,
+                title = note.title,
+                folderPath = newFolder,
+                content = content,
+                modifiedAt = note.modifiedAt,
+                isPinned = note.isPinned
+            )
+            updatedNotes.add(updated)
+        }
+
+        if (!dirMoved) {
+            fileManager.deleteFolder(cleanOld)
+        }
+
+        FolderMoveResult.Success(
+            oldFolderPath = cleanOld,
+            newFolderPath = cleanNew,
+            updatedNotes = updatedNotes
+        )
+    }
 
     data class FolderRenameResult(
         val oldFolderPath: String,
@@ -389,6 +526,12 @@ class VaultRepository(
         val links = dao.getAllLinks()
         val contents = notes.associate { it.id to fileManager.readNote(it.relativePath) }
         VaultHealthAnalyzer.analyze(notes = notes, links = links, contentsByNoteId = contents)
+    }
+
+    suspend fun buildPropertyCatalog(): VaultPropertyCatalog = withContext(Dispatchers.IO) {
+        val notes = dao.getAllNotes()
+        val docs = notes.map { fileManager.readNote(it.relativePath) }
+        FrontmatterCodec.buildPropertyCatalog(docs)
     }
 
     suspend fun renameNote(note: NoteEntity, newRawTitle: String): RenameResult = withContext(Dispatchers.IO) {

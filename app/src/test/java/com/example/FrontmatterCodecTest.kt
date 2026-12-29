@@ -217,6 +217,15 @@ class FrontmatterCodecTest {
 
         val invalidNum = NoteProperty(key = "n", type = PropertyType.TEXT, textValue = "abc")
         assertEquals("", invalidNum.convertToType(PropertyType.NUMBER).numberValue)
+
+        val dateOnly = NoteProperty(key = "reminder", type = PropertyType.DATE, dateValue = "2026-07-04")
+        val asDateTime = dateOnly.convertToType(PropertyType.DATETIME)
+        assertEquals("2026-07-04T09:00", asDateTime.dateTimeValue)
+        assertEquals("2026-07-04", asDateTime.convertToType(PropertyType.DATE).dateValue)
+        assertEquals("2026-07-04T09:00", asDateTime.convertToType(PropertyType.TEXT).textValue)
+
+        val dtText = NoteProperty(key = "starts", type = PropertyType.TEXT, textValue = "2026-08-10 14:30")
+        assertEquals("2026-08-10T14:30", dtText.convertToType(PropertyType.DATETIME).dateTimeValue)
     }
 
     @Test
@@ -224,8 +233,101 @@ class FrontmatterCodecTest {
         assertEquals("reading-status", FrontmatterCodec.sanitizeKey(" reading : status! "))
         assertEquals(PropertyType.LIST, FrontmatterCodec.defaultTypeForKey("tags"))
         assertEquals(PropertyType.DATE, FrontmatterCodec.defaultTypeForKey("due"))
+        assertEquals(PropertyType.DATETIME, FrontmatterCodec.defaultTypeForKey("reminder"))
+        assertEquals(PropertyType.DATETIME, FrontmatterCodec.defaultTypeForKey("scheduled"))
         assertEquals(PropertyType.CHECKBOX, FrontmatterCodec.defaultTypeForKey("done"))
         assertEquals(PropertyType.NUMBER, FrontmatterCodec.defaultTypeForKey("rating"))
         assertEquals(PropertyType.TEXT, FrontmatterCodec.defaultTypeForKey("author"))
     }
+
+    @Test
+    fun dateTimeProperty_parsesAndRoundTrips() {
+        val raw = """
+            ---
+            reminder: 2026-09-15T18:45
+            starts: 2026-09-16 08:30:00
+            ---
+            Meeting notes
+        """.trimIndent()
+
+        val parsed = FrontmatterCodec.parseDocument(raw)
+        val byKey = parsed.properties.associateBy { it.key }
+        assertEquals(PropertyType.DATETIME, byKey["reminder"]?.type)
+        assertEquals("2026-09-15T18:45", byKey["reminder"]?.dateTimeValue)
+        assertEquals(PropertyType.DATETIME, byKey["starts"]?.type)
+        assertEquals("2026-09-16T08:30", byKey["starts"]?.dateTimeValue)
+
+        val serialized = FrontmatterCodec.serializeDocument(parsed.properties, parsed.rawExtras, parsed.body)
+        assertTrue(serialized.contains("reminder: 2026-09-15T18:45"))
+        assertTrue(serialized.contains("starts: 2026-09-16T08:30"))
+    }
+
+    @Test
+    fun parseFrontmatterBlock_validatesSyntaxAndStripsFences() {
+        val validWithFences = """
+            ---
+            status: in-progress
+            tags: [work, android]
+            reminder: 2026-10-01T10:15
+            ---
+        """.trimIndent()
+        val valid = FrontmatterCodec.parseFrontmatterBlock(validWithFences)
+        assertEquals(null, valid.errorMessage)
+        assertEquals(3, valid.properties.size)
+        val serializedBlock = FrontmatterCodec.serializeFrontmatterBlock(valid.properties, valid.rawExtras)
+        assertFalse(serializedBlock.startsWith("---"))
+        assertTrue(serializedBlock.contains("status: in-progress"))
+
+        val unclosedList = FrontmatterCodec.parseFrontmatterBlock("tags: [alpha, beta")
+        assertTrue(unclosedList.errorMessage?.contains("closing \"]\"") == true)
+
+        val unclosedQuote = FrontmatterCodec.parseFrontmatterBlock("title: \"Hello")
+        assertTrue(unclosedQuote.errorMessage?.contains("unclosed quote") == true)
+
+        val badIndent = FrontmatterCodec.parseFrontmatterBlock("  orphan: true")
+        assertTrue(badIndent.errorMessage?.contains("unexpected indentation") == true)
+
+        val missingColon = FrontmatterCodec.parseFrontmatterBlock("not a key value line")
+        assertTrue(missingColon.errorMessage?.contains("key: value") == true)
+    }
+
+    @Test
+    fun buildPropertyCatalog_aggregatesKeysAndSuggestsFrequentValues() {
+        val docs = listOf(
+            """
+            ---
+            status: Active
+            project: Uteku
+            tags: [kotlin, compose]
+            ---
+            Note 1
+            """.trimIndent(),
+            """
+            ---
+            status: active
+            project: Uteku
+            tags: [kotlin, obsidian]
+            ---
+            Note 2
+            """.trimIndent(),
+            """
+            ---
+            status: Draft
+            owner: Ada
+            ---
+            Note 3
+            """.trimIndent()
+        )
+
+        val catalog = FrontmatterCodec.buildPropertyCatalog(docs)
+        assertTrue(catalog.allKeys.indexOf("status") < catalog.allKeys.indexOf("owner"))
+        assertTrue(catalog.allKeys.containsAll(FrontmatterCodec.builtInSuggestedKeys))
+
+        val statusSuggestions = catalog.suggestValues(key = "status", query = "", exclude = emptySet())
+        assertEquals(listOf("Active", "Draft"), statusSuggestions)
+
+        val filtered = catalog.suggestValues(key = "tags", query = "co", exclude = setOf("kotlin"))
+        assertEquals(listOf("compose"), filtered)
+    }
 }
+

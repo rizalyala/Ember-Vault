@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFolderUpload
@@ -627,7 +626,7 @@ fun ObsidianImportPreviewDialog(
                     ) {
                         CircularProgressIndicator(color = palette.primary, modifier = Modifier.size(28.dp))
                         Text(
-                            text = "Scanning \"${state.folderName}\" for notes, folders, and .obsidian CSS snippets…",
+                            text = "Scanning \"${state.folderName}\" for notes and folders…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.inkSecondary
                         )
@@ -776,26 +775,6 @@ fun ObsidianImportPreviewDialog(
                             ImportStatBadge(
                                 icon = Icons.Outlined.Folder,
                                 label = "${preview.folderCount} folder${if (preview.folderCount == 1) "" else "s"}"
-                            )
-                            ImportStatBadge(
-                                icon = Icons.Outlined.Code,
-                                label = "${preview.cssSnippetFiles.size} CSS snippet${if (preview.cssSnippetFiles.size == 1) "" else "s"}"
-                            )
-                        }
-
-                        if (preview.cssSnippetFiles.isNotEmpty()) {
-                            val enabledMatches = preview.cssSnippetFiles.count { file ->
-                                val stem = file.removeSuffix(".css").removeSuffix(".CSS")
-                                preview.enabledSnippetNames.any {
-                                    it.equals(stem, ignoreCase = true) || it.equals(file, ignoreCase = true)
-                                }
-                            }
-                            Text(
-                                text = "From .obsidian/snippets: ${preview.cssSnippetFiles.take(3).joinToString(", ")}" +
-                                    (if (preview.cssSnippetFiles.size > 3) " +${preview.cssSnippetFiles.size - 3} more" else "") +
-                                    " ($enabledMatches enabled)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.inkMuted
                             )
                         }
 
@@ -976,7 +955,7 @@ fun DeleteVaultConfirmDialog(
                 text = if (isLinked) {
                     "This removes the vault shortcut and app index. Your original Markdown files in \"${profile.syncDisplayName ?: "your device folder"}\" will stay untouched."
                 } else {
-                    "This permanently deletes this app-private vault, its ${profile.noteCount} note${if (profile.noteCount == 1) "" else "s"}, Trash, version snapshots, and CSS snippets from this device."
+                    "This permanently deletes this app-private vault, its ${profile.noteCount} note${if (profile.noteCount == 1) "" else "s"}, Trash, and version snapshots from this device."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.inkSecondary

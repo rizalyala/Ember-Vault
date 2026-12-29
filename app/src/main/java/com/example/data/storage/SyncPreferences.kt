@@ -223,4 +223,18 @@ class SyncPreferences(private val context: Context) {
             prefs[Keys.SEEDED] = true
         }
     }
+
+    val graphSettingsJsonFlow: Flow<String?> = context.syncDataStore.data.map { prefs ->
+        prefs[GRAPH_SETTINGS_KEY]
+    }
+
+    suspend fun saveGraphSettingsJson(json: String) {
+        context.syncDataStore.edit { prefs ->
+            prefs[GRAPH_SETTINGS_KEY] = json
+        }
+    }
+
+    companion object {
+        private val GRAPH_SETTINGS_KEY = stringPreferencesKey("graph_settings_json")
+    }
 }

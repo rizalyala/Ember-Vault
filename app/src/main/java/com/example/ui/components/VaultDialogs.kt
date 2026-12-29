@@ -236,8 +236,33 @@ fun MoveNoteToFolderDialog(
     onSelectFolder: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val destinations = remember(folders) {
-        listOf("") + folders.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
+    MoveDestinationPickerDialog(
+        title = "Move note",
+        subtitle = "Choose a folder for \"$noteTitle\"",
+        currentFolderPath = currentFolderPath,
+        folders = folders,
+        blockedSubtreePath = null,
+        onSelectFolder = onSelectFolder,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun MoveDestinationPickerDialog(
+    title: String,
+    subtitle: String,
+    currentFolderPath: String,
+    folders: List<String>,
+    blockedSubtreePath: String? = null,
+    onSelectFolder: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val entries = remember(folders, currentFolderPath, blockedSubtreePath) {
+        com.example.data.storage.FolderTreeEngine.buildFolderPickerEntries(
+            folders = folders,
+            currentFolderPath = currentFolderPath,
+            blockedSubtreePath = blockedSubtreePath
+        )
     }
 
     AlertDialog(
@@ -245,51 +270,70 @@ fun MoveNoteToFolderDialog(
         containerColor = EspressoCard,
         titleContentColor = ParchmentPrimary,
         textContentColor = TaupeSecondary,
-        title = { Text("Move note", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Choose a folder for \"$noteTitle\"",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = TaupeSecondary
                 )
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp)
+                        .heightIn(max = 300.dp)
                 ) {
-                    items(destinations, key = { it.ifEmpty { "__root__" } }) { folder ->
-                        val isCurrent = folder == currentFolderPath
-                        val label = if (folder.isEmpty()) "Root (no folder)" else folder
+                    items(entries, key = { it.path.ifEmpty { "__root__" } }) { entry ->
+                        val cappedDepth = entry.depth.coerceAtMost(4)
+                        val startPadding = (10 + cappedDepth * 14).dp
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectFolder(folder) }
-                                .padding(horizontal = 10.dp)
+                                .clickable(enabled = !entry.isBlocked) {
+                                    onSelectFolder(entry.path)
+                                }
+                                .padding(start = startPadding, end = 10.dp)
                                 .testTag(
-                                    if (folder.isEmpty()) "move_target_root"
-                                    else "move_target_${folder.replace('/', '_')}"
+                                    if (entry.path.isEmpty()) "move_target_root"
+                                    else "move_target_${entry.path.replace('/', '_')}"
                                 )
                         ) {
                             Icon(
-                                imageVector = if (folder.isEmpty()) Icons.Outlined.Home else Icons.Outlined.Folder,
+                                imageVector = if (entry.path.isEmpty()) Icons.Outlined.Home else Icons.Outlined.Folder,
                                 contentDescription = null,
-                                tint = if (isCurrent) AmberPrimary else CopperSecondary,
+                                tint = when {
+                                    entry.isBlocked -> TaupeSecondary.copy(alpha = 0.35f)
+                                    entry.isCurrent -> AmberPrimary
+                                    else -> CopperSecondary
+                                },
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isCurrent) AmberPrimary else ParchmentPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isCurrent) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = when {
+                                        entry.isBlocked -> TaupeSecondary.copy(alpha = 0.45f)
+                                        entry.isCurrent -> AmberPrimary
+                                        else -> ParchmentPrimary
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (entry.isBlocked) {
+                                    Text(
+                                        text = "Can't move into itself",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TaupeSecondary.copy(alpha = 0.45f),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (entry.isCurrent && !entry.isBlocked) {
                                 Icon(
                                     imageVector = Icons.Filled.Check,
                                     contentDescription = "Current folder",

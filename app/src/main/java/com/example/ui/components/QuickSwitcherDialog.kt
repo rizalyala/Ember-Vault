@@ -23,7 +23,6 @@ import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Today
@@ -75,7 +74,6 @@ fun QuickSwitcherDialog(
     onCreateNoteWithTitle: (String) -> Unit,
     onOpenGraph: () -> Unit,
     onOpenDailyNote: () -> Unit,
-    onOpenSnippets: () -> Unit,
     onOpenSync: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -233,11 +231,6 @@ fun QuickSwitcherDialog(
                         item {
                             QuickCommandRow("Today's Daily Note", Icons.Filled.Today) {
                                 onDismiss(); onOpenDailyNote()
-                            }
-                        }
-                        item {
-                            QuickCommandRow("Custom CSS Snippets", Icons.Filled.Palette) {
-                                onDismiss(); onOpenSnippets()
                             }
                         }
                         item {

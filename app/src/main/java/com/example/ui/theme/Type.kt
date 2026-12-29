@@ -22,7 +22,7 @@ val DmSansFontFamily = FontFamily(
     Font(R.font.dm_sans, FontWeight.Bold)
 )
 
-// Kept available for explicit CSS snippet font-family declarations
+// Serif font kept for editorial preview accents
 val NewsreaderFontFamily = FontFamily(
     Font(R.font.newsreader, FontWeight.Normal),
     Font(R.font.newsreader, FontWeight.Medium),

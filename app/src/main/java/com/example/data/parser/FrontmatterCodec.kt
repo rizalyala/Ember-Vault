@@ -8,7 +8,8 @@ enum class PropertyType(val label: String) {
     LIST("List"),
     NUMBER("Number"),
     CHECKBOX("Checkbox"),
-    DATE("Date")
+    DATE("Date"),
+    DATETIME("Date & time")
 }
 
 data class NoteProperty(
@@ -19,7 +20,8 @@ data class NoteProperty(
     val listValue: List<String> = emptyList(),
     val numberValue: String = "",
     val boolValue: Boolean = false,
-    val dateValue: String = ""
+    val dateValue: String = "",
+    val dateTimeValue: String = ""
 ) {
     fun convertToType(newType: PropertyType): NoteProperty {
         if (type == newType) return this
@@ -29,6 +31,7 @@ data class NoteProperty(
             PropertyType.NUMBER -> numberValue
             PropertyType.CHECKBOX -> boolValue.toString()
             PropertyType.DATE -> dateValue
+            PropertyType.DATETIME -> dateTimeValue
         }
         return when (newType) {
             PropertyType.TEXT -> copy(
@@ -47,10 +50,25 @@ data class NoteProperty(
                 type = PropertyType.CHECKBOX,
                 boolValue = asText.trim().lowercase(Locale.ROOT) in setOf("true", "yes", "1", "on")
             )
-            PropertyType.DATE -> copy(
-                type = PropertyType.DATE,
-                dateValue = asText.trim().takeIf { FrontmatterCodec.isIsoDate(it) }.orEmpty()
-            )
+            PropertyType.DATE -> {
+                val datePart = asText.trim().substringBefore('T').substringBefore(' ').trim()
+                copy(
+                    type = PropertyType.DATE,
+                    dateValue = datePart.takeIf { FrontmatterCodec.isIsoDate(it) }.orEmpty()
+                )
+            }
+            PropertyType.DATETIME -> {
+                val trimmed = asText.trim()
+                val resolved = when {
+                    FrontmatterCodec.isIsoDateTime(trimmed) -> FrontmatterCodec.normalizeIsoDateTime(trimmed)
+                    FrontmatterCodec.isIsoDate(trimmed) -> "${trimmed}T09:00"
+                    else -> ""
+                }
+                copy(
+                    type = PropertyType.DATETIME,
+                    dateTimeValue = resolved
+                )
+            }
         }
     }
 }
@@ -65,12 +83,45 @@ data class ParsedFrontmatterDocument(
         get() = properties.isNotEmpty() || rawExtras.isNotEmpty()
 }
 
+data class YamlParseResult(
+    val properties: List<NoteProperty>,
+    val rawExtras: List<String>,
+    val errorMessage: String? = null
+)
+
+data class VaultPropertyCatalog(
+    val allKeys: List<String> = FrontmatterCodec.builtInSuggestedKeys,
+    val valuesByKey: Map<String, List<String>> = emptyMap(),
+    val keyFrequencies: Map<String, Int> = emptyMap()
+) {
+    fun suggestValues(
+        key: String,
+        query: String = "",
+        exclude: Set<String> = emptySet(),
+        limit: Int = 6
+    ): List<String> {
+        val candidates = valuesByKey[key.trim().lowercase(Locale.ROOT)].orEmpty()
+        if (candidates.isEmpty()) return emptyList()
+        val q = query.trim().lowercase(Locale.ROOT)
+        val excludeLower = exclude.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        return candidates
+            .asSequence()
+            .filter { candidate ->
+                val lower = candidate.lowercase(Locale.ROOT)
+                lower !in excludeLower && (q.isEmpty() || lower.contains(q))
+            }
+            .take(limit)
+            .toList()
+    }
+}
+
 object FrontmatterCodec {
 
     private val FRONTMATTER_REGEX = Regex("""^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)""")
     private val EMPTY_FRONTMATTER_REGEX = Regex("""^---\r?\n---(?:\r?\n|$)""")
     private val KEY_LINE_REGEX = Regex("""^([A-Za-z0-9_.\-]+(?:\s+[A-Za-z0-9_.\-]+)*)\s*:\s*(.*)$""")
     private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+    private val ISO_DATETIME_REGEX = Regex("""^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?$""")
     private val NUMBER_REGEX = Regex("""^-?\d+(?:\.\d+)?$""")
 
     val builtInSuggestedKeys: List<String> = listOf(
@@ -80,6 +131,7 @@ object FrontmatterCodec {
         "created",
         "updated",
         "due",
+        "reminder",
         "rating",
         "source",
         "done"
@@ -89,6 +141,8 @@ object FrontmatterCodec {
         return when (rawKey.trim().lowercase(Locale.ROOT)) {
             "tags", "tag", "aliases", "alias", "cssclasses", "cssclass" -> PropertyType.LIST
             "created", "updated", "due", "date", "deadline", "published_date" -> PropertyType.DATE
+            "reminder", "scheduled", "starts", "ends", "created_at", "updated_at", "timestamp", "datetime" ->
+                PropertyType.DATETIME
             "done", "completed", "archived", "published", "draft", "pinned" -> PropertyType.CHECKBOX
             "rating", "score", "priority", "order", "count", "pages" -> PropertyType.NUMBER
             else -> PropertyType.TEXT
@@ -103,6 +157,22 @@ object FrontmatterCodec {
     }
 
     fun isIsoDate(value: String): Boolean = ISO_DATE_REGEX.matches(value.trim())
+
+    fun isIsoDateTime(value: String): Boolean = ISO_DATETIME_REGEX.matches(value.trim())
+
+    fun normalizeIsoDateTime(value: String): String {
+        val trimmed = value.trim()
+        val match = Regex("""^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?$""").find(trimmed)
+            ?: return trimmed
+        val datePart = match.groupValues[1]
+        val timePart = match.groupValues[2]
+        val secPart = match.groupValues[3]
+        return if (secPart.isNotEmpty() && secPart != "00") {
+            "${datePart}T${timePart}:$secPart"
+        } else {
+            "${datePart}T${timePart}"
+        }
+    }
 
     fun isNumericLiteral(value: String): Boolean = NUMBER_REGEX.matches(value.trim())
 
@@ -129,10 +199,154 @@ object FrontmatterCodec {
         val fmText = fmMatch.groupValues[1]
         val bodyStart = fmMatch.range.last + 1
         val body = markdown.substring(bodyStart)
+        val parsed = parseYamlLines(fmText.lines(), strictValidation = false)
 
+        return ParsedFrontmatterDocument(
+            properties = parsed.properties,
+            rawExtras = parsed.rawExtras,
+            body = body,
+            bodyStartOffset = bodyStart
+        )
+    }
+
+    /**
+     * Parses raw YAML frontmatter lines (with or without outer `---` fences) and validates syntax
+     * for the interactive Raw YAML editor.
+     */
+    fun parseFrontmatterBlock(rawBlock: String): YamlParseResult {
+        val normalized = stripOptionalFrontmatterFences(rawBlock)
+        if (normalized.isBlank()) {
+            return YamlParseResult(properties = emptyList(), rawExtras = emptyList(), errorMessage = null)
+        }
+        return parseYamlLines(normalized.lines(), strictValidation = true)
+    }
+
+    /**
+     * Serializes properties + preserved raw extras into the inner YAML block (without `---` fences)
+     * for the interactive Raw YAML editor.
+     */
+    fun serializeFrontmatterBlock(
+        properties: List<NoteProperty>,
+        rawExtras: List<String>
+    ): String {
+        if (properties.isEmpty() && rawExtras.isEmpty()) return ""
+        val sb = StringBuilder()
+        appendYamlBody(sb, properties, rawExtras)
+        return sb.toString().trimEnd('\n')
+    }
+
+    fun serializeDocument(
+        properties: List<NoteProperty>,
+        rawExtras: List<String>,
+        body: String
+    ): String {
+        if (properties.isEmpty() && rawExtras.isEmpty()) {
+            return body
+        }
+
+        val sb = StringBuilder()
+        sb.append("---\n")
+        appendYamlBody(sb, properties, rawExtras)
+        sb.append("---")
+        if (body.isNotEmpty()) {
+            sb.append('\n').append(body)
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Extracts existing property keys across a single markdown document.
+     */
+    fun extractKeysOnly(markdown: String): List<String> {
+        val fmMatch = FRONTMATTER_REGEX.find(markdown) ?: return emptyList()
+        return fmMatch.groupValues[1].lines().mapNotNull { line ->
+            if (line.trim().startsWith("#")) return@mapNotNull null
+            KEY_LINE_REGEX.find(line)?.groupValues?.get(1)?.trim()
+        }
+    }
+
+    /**
+     * Scans markdown documents across a vault to build key suggestions and per-key value autocomplete.
+     */
+    fun buildPropertyCatalog(markdownDocuments: Iterable<String>): VaultPropertyCatalog {
+        val keyDisplayByLower = linkedMapOf<String, String>()
+        val keyCounts = mutableMapOf<String, Int>()
+        val valueCountsByKey = mutableMapOf<String, MutableMap<String, Int>>()
+        val valueDisplayByLower = mutableMapOf<String, MutableMap<String, String>>()
+
+        for (doc in markdownDocuments) {
+            if (!doc.startsWith("---")) continue
+            val parsed = parseDocument(doc)
+            if (!parsed.hasFrontmatter) continue
+
+            for (prop in parsed.properties) {
+                val cleanKey = prop.key.trim()
+                if (cleanKey.isEmpty()) continue
+                val lowerKey = cleanKey.lowercase(Locale.ROOT)
+                keyDisplayByLower.putIfAbsent(lowerKey, cleanKey)
+                keyCounts[lowerKey] = (keyCounts[lowerKey] ?: 0) + 1
+
+                val valueFreqs = valueCountsByKey.getOrPut(lowerKey) { linkedMapOf() }
+                val valueDisplay = valueDisplayByLower.getOrPut(lowerKey) { linkedMapOf() }
+
+                fun recordValue(raw: String) {
+                    val trimmed = raw.trim()
+                    if (trimmed.isEmpty()) return
+                    val vLower = trimmed.lowercase(Locale.ROOT)
+                    valueDisplay.putIfAbsent(vLower, trimmed)
+                    valueFreqs[vLower] = (valueFreqs[vLower] ?: 0) + 1
+                }
+
+                when (prop.type) {
+                    PropertyType.TEXT -> recordValue(prop.textValue)
+                    PropertyType.LIST -> prop.listValue.forEach { recordValue(it) }
+                    PropertyType.NUMBER -> recordValue(prop.numberValue)
+                    PropertyType.DATE -> recordValue(prop.dateValue)
+                    PropertyType.DATETIME -> recordValue(prop.dateTimeValue)
+                    PropertyType.CHECKBOX -> Unit
+                }
+            }
+        }
+
+        val orderedVaultKeys = keyCounts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .mapNotNull { keyDisplayByLower[it.key] }
+
+        val seenKeysLower = orderedVaultKeys.map { it.lowercase(Locale.ROOT) }.toMutableSet()
+        val combinedKeys = orderedVaultKeys.toMutableList()
+        builtInSuggestedKeys.forEach { builtIn ->
+            if (seenKeysLower.add(builtIn.lowercase(Locale.ROOT))) {
+                combinedKeys.add(builtIn)
+            }
+        }
+
+        val valuesByKey = valueCountsByKey.mapValues { (lowerKey, freqMap) ->
+            val displayMap = valueDisplayByLower[lowerKey].orEmpty()
+            freqMap.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .mapNotNull { displayMap[it.key] }
+        }
+
+        return VaultPropertyCatalog(
+            allKeys = combinedKeys,
+            valuesByKey = valuesByKey,
+            keyFrequencies = keyCounts
+        )
+    }
+
+    private fun stripOptionalFrontmatterFences(rawBlock: String): String {
+        val lines = rawBlock.lines()
+        val start = if (lines.firstOrNull()?.trim() == "---") 1 else 0
+        val end = if (lines.size > start && lines.lastOrNull()?.trim() == "---") lines.lastIndex else lines.size
+        return lines.subList(start, end).joinToString("\n")
+    }
+
+    private fun parseYamlLines(
+        lines: List<String>,
+        strictValidation: Boolean
+    ): YamlParseResult {
         val properties = mutableListOf<NoteProperty>()
         val rawExtras = mutableListOf<String>()
-        val lines = fmText.lines()
         var idx = 0
 
         while (idx < lines.size) {
@@ -147,9 +361,23 @@ object FrontmatterCodec {
                 idx++
                 continue
             }
+            if (strictValidation && (line.startsWith(" ") || line.startsWith("\t"))) {
+                return YamlParseResult(
+                    properties = emptyList(),
+                    rawExtras = emptyList(),
+                    errorMessage = "Line ${idx + 1}: unexpected indentation without a parent key"
+                )
+            }
 
             val keyMatch = KEY_LINE_REGEX.find(line)
             if (keyMatch == null) {
+                if (strictValidation) {
+                    return YamlParseResult(
+                        properties = emptyList(),
+                        rawExtras = emptyList(),
+                        errorMessage = "Line ${idx + 1}: expected \"key: value\" syntax"
+                    )
+                }
                 rawExtras.add(line)
                 idx++
                 continue
@@ -161,7 +389,6 @@ object FrontmatterCodec {
             val forceList = lowerKey == "tags" || lowerKey == "aliases" || lowerKey == "cssclasses"
 
             if (rawValue.isEmpty()) {
-                // Inspect following indented lines to distinguish YAML list vs nested object vs blank value
                 val blockLines = mutableListOf<String>()
                 var lookAhead = idx + 1
                 while (lookAhead < lines.size) {
@@ -188,6 +415,13 @@ object FrontmatterCodec {
                 ) {
                     val items = blockLines.mapNotNull { itemLine ->
                         val stripped = itemLine.trim().removePrefix("-").trim()
+                        if (strictValidation && hasUnclosedQuote(stripped)) {
+                            return YamlParseResult(
+                                properties = emptyList(),
+                                rawExtras = emptyList(),
+                                errorMessage = "Unclosed quote in \"$key\" list item"
+                            )
+                        }
                         unquoteYamlScalar(stripped).takeIf { it.isNotEmpty() }
                     }
                     properties.add(
@@ -200,7 +434,6 @@ object FrontmatterCodec {
                     idx = lookAhead
                     continue
                 } else if (blockLines.isNotEmpty()) {
-                    // Unsupported nested YAML mapping — preserve verbatim
                     rawExtras.add(line)
                     rawExtras.addAll(blockLines)
                     idx = lookAhead
@@ -219,25 +452,42 @@ object FrontmatterCodec {
             }
 
             // Inline list syntax: [a, b, c]
-            if (rawValue.startsWith("[") && rawValue.endsWith("]")) {
-                val inner = rawValue.removePrefix("[").removeSuffix("]").trim()
-                val items = if (inner.isEmpty()) emptyList() else {
-                    splitYamlInlineList(inner).mapNotNull { token ->
-                        unquoteYamlScalar(token.trim()).takeIf { it.isNotEmpty() }
+            if (rawValue.startsWith("[")) {
+                if (!rawValue.endsWith("]")) {
+                    if (strictValidation) {
+                        return YamlParseResult(
+                            properties = emptyList(),
+                            rawExtras = emptyList(),
+                            errorMessage = "Line ${idx + 1}: missing closing \"]\" for \"$key\""
+                        )
                     }
-                }
-                properties.add(
-                    NoteProperty(
-                        key = key,
-                        type = PropertyType.LIST,
-                        listValue = items
+                } else {
+                    val inner = rawValue.removePrefix("[").removeSuffix("]").trim()
+                    val items = if (inner.isEmpty()) emptyList() else {
+                        splitYamlInlineList(inner).mapNotNull { token ->
+                            unquoteYamlScalar(token.trim()).takeIf { it.isNotEmpty() }
+                        }
+                    }
+                    properties.add(
+                        NoteProperty(
+                            key = key,
+                            type = PropertyType.LIST,
+                            listValue = items
+                        )
                     )
-                )
-                idx++
-                continue
+                    idx++
+                    continue
+                }
             }
 
-            // Quoted scalar preserves TEXT even if contents look numeric/boolean/date
+            if (strictValidation && hasUnclosedQuote(rawValue)) {
+                return YamlParseResult(
+                    properties = emptyList(),
+                    rawExtras = emptyList(),
+                    errorMessage = "Line ${idx + 1}: unclosed quote in value for \"$key\""
+                )
+            }
+
             val isQuoted = (rawValue.startsWith("\"") && rawValue.endsWith("\"") && rawValue.length >= 2) ||
                 (rawValue.startsWith("'") && rawValue.endsWith("'") && rawValue.length >= 2)
             val unquoted = unquoteYamlScalar(rawValue)
@@ -252,6 +502,11 @@ object FrontmatterCodec {
                     key = key,
                     type = PropertyType.CHECKBOX,
                     boolValue = unquoted.equals("true", true)
+                )
+                !isQuoted && isIsoDateTime(unquoted) -> NoteProperty(
+                    key = key,
+                    type = PropertyType.DATETIME,
+                    dateTimeValue = normalizeIsoDateTime(unquoted)
                 )
                 !isQuoted && isIsoDate(unquoted) -> NoteProperty(
                     key = key,
@@ -273,25 +528,18 @@ object FrontmatterCodec {
             idx++
         }
 
-        return ParsedFrontmatterDocument(
+        return YamlParseResult(
             properties = properties,
             rawExtras = rawExtras,
-            body = body,
-            bodyStartOffset = bodyStart
+            errorMessage = null
         )
     }
 
-    fun serializeDocument(
+    private fun appendYamlBody(
+        sb: StringBuilder,
         properties: List<NoteProperty>,
-        rawExtras: List<String>,
-        body: String
-    ): String {
-        if (properties.isEmpty() && rawExtras.isEmpty()) {
-            return body
-        }
-
-        val sb = StringBuilder()
-        sb.append("---\n")
+        rawExtras: List<String>
+    ) {
         properties.forEach { prop ->
             val cleanKey = prop.key.trim()
             if (cleanKey.isEmpty()) return@forEach
@@ -338,27 +586,25 @@ object FrontmatterCodec {
                         sb.append("$cleanKey: $trimmed\n")
                     }
                 }
+                PropertyType.DATETIME -> {
+                    val trimmed = prop.dateTimeValue.trim()
+                    if (trimmed.isEmpty()) {
+                        sb.append("$cleanKey:\n")
+                    } else {
+                        sb.append("$cleanKey: ${normalizeIsoDateTime(trimmed)}\n")
+                    }
+                }
             }
         }
         rawExtras.forEach { line ->
             sb.append(line).append('\n')
         }
-        sb.append("---")
-        if (body.isNotEmpty()) {
-            sb.append('\n').append(body)
-        }
-        return sb.toString()
     }
 
-    /**
-     * Extracts existing property keys across multiple note excerpts/raw contents for autocomplete.
-     */
-    fun extractKeysOnly(markdown: String): List<String> {
-        val fmMatch = FRONTMATTER_REGEX.find(markdown) ?: return emptyList()
-        return fmMatch.groupValues[1].lines().mapNotNull { line ->
-            if (line.trim().startsWith("#")) return@mapNotNull null
-            KEY_LINE_REGEX.find(line)?.groupValues?.get(1)?.trim()
-        }
+    private fun hasUnclosedQuote(raw: String): Boolean {
+        if (raw.startsWith("\"") && (!raw.endsWith("\"") || raw.length < 2)) return true
+        if (raw.startsWith("'") && (!raw.endsWith("'") || raw.length < 2)) return true
+        return false
     }
 
     private fun formatTextScalar(value: String): String {
@@ -386,7 +632,8 @@ object FrontmatterCodec {
             value.equals("false", ignoreCase = true) ||
             value.equals("null", ignoreCase = true) ||
             isNumericLiteral(value) ||
-            isIsoDate(value)
+            isIsoDate(value) ||
+            isIsoDateTime(value)
         return if (needsQuote) {
             val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
             "\"$escaped\""
