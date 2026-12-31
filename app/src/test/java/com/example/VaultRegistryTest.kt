@@ -46,8 +46,8 @@ class VaultRegistryTest {
         val file = tempRegistryFile()
         val store = VaultRegistryStore(file)
         val legacy = SyncSettings(
-            folderUri = "content://com.android.externalstorage.documents/tree/primary%3AObsidian",
-            folderName = "Obsidian",
+            folderUri = "content://com.android.externalstorage.documents/tree/primary%3ANotesVault",
+            folderName = "NotesVault",
             syncMode = SyncMode.PUSH_ONLY,
             autoSyncEnabled = false,
             lockedVaultId = "marker-123",
@@ -57,7 +57,7 @@ class VaultRegistryTest {
 
         val migrated = store.loadOrMigrate(legacy, initialNoteCount = 12)
 
-        assertEquals("Obsidian", migrated.name)
+        assertEquals("NotesVault", migrated.name)
         assertEquals(VaultStorageMode.LINKED_FOLDER, migrated.storageMode)
         assertTrue(migrated.isLinked)
         assertEquals(legacy.folderUri, migrated.syncTreeUri)

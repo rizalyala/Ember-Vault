@@ -14,7 +14,7 @@ class HtmlToMarkdownConverterTest {
             <h1>Welcome</h1>
             <p>This is <strong>bold</strong>, <em>italic</em>, <del>gone</del>, and <code>inline()</code>.</p>
             <h3>Next Section</h3>
-            <p>Visit <a href="https://obsidian.md">Obsidian</a> today.</p>
+            <p>Visit <a href="https://example.com">Uteku</a> today.</p>
         """.trimIndent()
 
         val md = HtmlToMarkdownConverter.convertHtml(html)
@@ -25,7 +25,7 @@ class HtmlToMarkdownConverterTest {
 
             ### Next Section
 
-            Visit [Obsidian](https://obsidian.md) today.
+            Visit [Uteku](https://example.com) today.
         """.trimIndent()
 
         assertEquals(expected, md)

@@ -306,7 +306,7 @@ class FrontmatterCodecTest {
             ---
             status: active
             project: Uteku
-            tags: [kotlin, obsidian]
+            tags: [kotlin, markdown]
             ---
             Note 2
             """.trimIndent(),

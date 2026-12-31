@@ -3,8 +3,10 @@ package com.example.ui.screens
 import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -98,7 +100,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -123,10 +124,7 @@ import com.example.data.parser.SlashCommandAction
 import com.example.data.parser.SlashCommandEngine
 import com.example.data.parser.SlashCommandItem
 import com.example.data.storage.SnapshotEntry
-import com.example.ui.components.FLOATING_EDITOR_BOTTOM_CONTENT_PADDING
-import com.example.ui.components.FLOATING_EDITOR_TOP_CONTENT_PADDING
-import com.example.ui.components.FloatingPillSurface
-import com.example.ui.components.FloatingTopBarOverlay
+import com.example.ui.components.DockedTopBar
 import com.example.ui.components.MarkdownPreviewWebView
 import com.example.ui.components.MarkdownSyntaxTransformation
 import com.example.ui.components.OutlineBottomSheet
@@ -134,7 +132,6 @@ import com.example.ui.components.PropertiesPanel
 import com.example.ui.components.SlashCommandPopup
 import com.example.ui.components.TableBuilderDialog
 import com.example.ui.components.VersionHistoryBottomSheet
-import com.example.ui.components.rememberFloatingBarScrollController
 import com.example.ui.state.EditorMode
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberContainer
@@ -674,30 +671,11 @@ fun NoteEditorScreen(
     val palette = EmberTheme.palette
     val writeScrollState = rememberScrollState()
     val previewScrollState = rememberScrollState()
-    val barController = rememberFloatingBarScrollController()
-
-    val isEditorScrolled by remember(state.editorMode, writeScrollState, previewScrollState) {
-        derivedStateOf {
-            when (state.editorMode) {
-                EditorMode.WRITE, EditorMode.SPLIT -> writeScrollState.value > 12
-                EditorMode.PREVIEW -> previewScrollState.value > 12
-            }
-        }
-    }
-    LaunchedEffect(state.editorMode, writeScrollState, previewScrollState) {
-        snapshotFlow { isEditorScrolled }.collect { scrolled ->
-            barController.updateScrolledState(scrolled)
-        }
-    }
-    LaunchedEffect(state.editorMode, menuExpanded, activeNote.id, showFindBar) {
-        barController.show()
-    }
 
     val editorFontSp = state.appPreferences.editorTextScale.editorSp
     val previewFontSp = state.appPreferences.editorTextScale.previewSp
     val showProperties = properties.isNotEmpty() || showAddPropertyCreator || isRawYamlMode
     val totalLinks = backlinks.size + outgoingLinks.size
-    val writeBottomPad = if (state.editorMode != EditorMode.PREVIEW) FLOATING_EDITOR_BOTTOM_CONTENT_PADDING else 48.dp
 
     @Composable
     fun EditorPropertiesHeader(isPreviewMode: Boolean) {
@@ -732,105 +710,15 @@ fun NoteEditorScreen(
         }
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(EspressoCanvas)
+            .background(palette.canvas)
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Edge-to-edge editor canvas scrolling smoothly beneath floating pill toolbars
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(barController.nestedScrollConnection)
-        ) {
-            Crossfade(targetState = state.editorMode, label = "editor_mode_transition") { mode ->
-                when (mode) {
-                    EditorMode.WRITE -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            if (showProperties) {
-                                Spacer(Modifier.height(FLOATING_EDITOR_TOP_CONTENT_PADDING))
-                                EditorPropertiesHeader(isPreviewMode = false)
-                            }
-                            WritePane(
-                                textFieldValue = textFieldValue,
-                                syntaxHighlight = syntaxHighlight,
-                                fontSizeSp = editorFontSp,
-                                scrollState = writeScrollState,
-                                topPadding = if (showProperties) 12.dp else FLOATING_EDITOR_TOP_CONTENT_PADDING,
-                                bottomPadding = writeBottomPad,
-                                onValueChange = { updated -> applyUserEdit(updated) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                    EditorMode.PREVIEW -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            if (showProperties) {
-                                Spacer(Modifier.height(FLOATING_EDITOR_TOP_CONTENT_PADDING))
-                                EditorPropertiesHeader(isPreviewMode = true)
-                            }
-                            MarkdownPreviewWebView(
-                                markdown = textFieldValue.text,
-                                resolvedNormalizedTitles = resolvedNormalizedTitles,
-                                preferredFontSizeSp = previewFontSp,
-                                showFrontmatter = false,
-                                scrollState = previewScrollState,
-                                topPadding = if (showProperties) 12.dp else FLOATING_EDITOR_TOP_CONTENT_PADDING,
-                                bottomPadding = 56.dp,
-                                onWikiLinkClick = onWikiLinkClick,
-                                onTagClick = onTagClick,
-                                onCheckboxToggle = onCheckboxToggle,
-                                resolveAttachmentFile = resolveAttachmentFile,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
-                            )
-                        }
-                    }
-                    EditorMode.SPLIT -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            if (showProperties) {
-                                Spacer(Modifier.height(FLOATING_EDITOR_TOP_CONTENT_PADDING))
-                                EditorPropertiesHeader(isPreviewMode = false)
-                            }
-                            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                WritePane(
-                                    textFieldValue = textFieldValue,
-                                    syntaxHighlight = syntaxHighlight,
-                                    fontSizeSp = editorFontSp,
-                                    scrollState = writeScrollState,
-                                    topPadding = if (showProperties) 12.dp else FLOATING_EDITOR_TOP_CONTENT_PADDING,
-                                    bottomPadding = writeBottomPad,
-                                    onValueChange = { updated -> applyUserEdit(updated) },
-                                    modifier = Modifier.weight(1f).fillMaxHeight()
-                                )
-                                VerticalDivider(color = EspressoHairline)
-                                MarkdownPreviewWebView(
-                                    markdown = textFieldValue.text,
-                                    resolvedNormalizedTitles = resolvedNormalizedTitles,
-                                    preferredFontSizeSp = previewFontSp,
-                                    showFrontmatter = false,
-                                    scrollState = previewScrollState,
-                                    topPadding = if (showProperties) 12.dp else FLOATING_EDITOR_TOP_CONTENT_PADDING,
-                                    bottomPadding = writeBottomPad,
-                                    onWikiLinkClick = onWikiLinkClick,
-                                    onTagClick = onTagClick,
-                                    onCheckboxToggle = onCheckboxToggle,
-                                    resolveAttachmentFile = resolveAttachmentFile,
-                                    modifier = Modifier.weight(1f).fillMaxHeight()
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Floating Top Pill Chrome + Floating Mode/Links Sub-Row (auto-hides gently on scroll down)
-        FloatingTopBarOverlay(
-            visible = barController.isVisible || menuExpanded || showFindBar,
-            isScrolled = barController.isScrolled,
-            scrimHeight = 132.dp,
+        // Slim flat docked top bar — never overlaps text or jumps on scroll
+        DockedTopBar(
             leading = {
                 IconButton(
                     onClick = onBack,
@@ -839,7 +727,7 @@ fun NoteEditorScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to notes",
-                        tint = ParchmentPrimary
+                        tint = palette.inkPrimary
                     )
                 }
             },
@@ -851,7 +739,7 @@ fun NoteEditorScreen(
                             fontFamily = PlusJakartaSansFontFamily,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = ParchmentPrimary,
+                        color = palette.inkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -865,7 +753,7 @@ fun NoteEditorScreen(
                             )
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (state.isSaving) AmberPrimary else UmberMuted,
+                        color = if (state.isSaving) palette.primary else palette.inkMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -875,15 +763,35 @@ fun NoteEditorScreen(
             titleTestTag = "editor_title_rename",
             actions = {
                 IconButton(
-                    onClick = onToggleRightSidebar,
-                    modifier = Modifier.testTag("editor_toggle_context_button")
+                    onClick = {
+                        val nextMode = when (state.editorMode) {
+                            EditorMode.WRITE -> EditorMode.PREVIEW
+                            EditorMode.PREVIEW -> EditorMode.WRITE
+                            EditorMode.SPLIT -> EditorMode.WRITE
+                        }
+                        onModeChange(nextMode)
+                    },
+                    modifier = Modifier.testTag("editor_mode_toggle")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.ViewSidebar,
-                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
-                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Crossfade(
+                        targetState = state.editorMode,
+                        label = "editor_mode_icon"
+                    ) { mode ->
+                        Icon(
+                            imageVector = when (mode) {
+                                EditorMode.WRITE -> Icons.Filled.Visibility
+                                EditorMode.PREVIEW -> Icons.Filled.Edit
+                                EditorMode.SPLIT -> Icons.Filled.ViewSidebar
+                            },
+                            contentDescription = when (mode) {
+                                EditorMode.WRITE -> "Write mode active. Switch to read mode"
+                                EditorMode.PREVIEW -> "Read mode active. Switch to write mode"
+                                EditorMode.SPLIT -> "Split mode active. Switch to write mode"
+                            },
+                            tint = if (mode == EditorMode.WRITE) palette.primary else palette.inkPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 Box {
                     IconButton(
@@ -893,15 +801,58 @@ fun NoteEditorScreen(
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
                             contentDescription = "More note actions",
-                            tint = TaupeSecondary,
+                            tint = palette.inkSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     DropdownMenu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
-                        containerColor = EspressoCard
+                        containerColor = palette.elevated
                     ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (properties.isEmpty() && !isRawYamlMode) "Add property" else "Toggle properties",
+                                    color = palette.inkPrimary
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Filled.Tune, null, tint = palette.primary) },
+                            onClick = {
+                                menuExpanded = false
+                                if (properties.isEmpty() && !isRawYamlMode) {
+                                    propertiesExpanded = true
+                                    showAddPropertyCreator = !showAddPropertyCreator
+                                } else {
+                                    propertiesExpanded = !propertiesExpanded
+                                }
+                            },
+                            modifier = Modifier.testTag("editor_properties_toggle")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (totalLinks == 1) "Links (1)" else "Links ($totalLinks)",
+                                    color = palette.inkPrimary
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Filled.Link, null, tint = palette.primary) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenBacklinks()
+                            },
+                            modifier = Modifier.testTag("editor_backlinks_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Context panel", color = if (isRightSidebarOpen) palette.primary else palette.inkPrimary) },
+                            leadingIcon = { Icon(Icons.Filled.ViewSidebar, null, tint = palette.primary) },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleRightSidebar()
+                            },
+                            modifier = Modifier.testTag("editor_toggle_context_button")
+                        )
+                        HorizontalDivider(color = palette.hairline.copy(alpha = 0.5f))
                         DropdownMenuItem(
                             text = { Text("Smart paste", color = ParchmentPrimary) },
                             leadingIcon = { Icon(Icons.Filled.ContentPaste, null, tint = AmberPrimary) },
@@ -1054,162 +1005,34 @@ fun NoteEditorScreen(
                         )
                     }
                 }
-            },
-            subRow = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val isWriteMode = state.editorMode == EditorMode.WRITE
-                    val isSplitMode = state.editorMode == EditorMode.SPLIT
-                    val activePalette = EmberTheme.palette
-                    FloatingPillSurface(
-                        shape = CircleShape,
-                        shadowElevation = 3.dp,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                val nextMode = when (state.editorMode) {
-                                    EditorMode.WRITE -> EditorMode.PREVIEW
-                                    EditorMode.PREVIEW -> EditorMode.WRITE
-                                    EditorMode.SPLIT -> EditorMode.WRITE
-                                }
-                                onModeChange(nextMode)
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("editor_mode_toggle")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Crossfade(
-                                    targetState = state.editorMode,
-                                    label = "editor_mode_icon"
-                                ) { mode ->
-                                    Icon(
-                                        imageVector = when (mode) {
-                                            EditorMode.WRITE -> Icons.Filled.Edit
-                                            EditorMode.PREVIEW -> Icons.Filled.Visibility
-                                            EditorMode.SPLIT -> Icons.Filled.ViewSidebar
-                                        },
-                                        contentDescription = when (mode) {
-                                            EditorMode.WRITE -> "Write mode active. Switch to read mode"
-                                            EditorMode.PREVIEW -> "Read mode active. Switch to write mode"
-                                            EditorMode.SPLIT -> "Split mode active. Switch to write mode"
-                                        },
-                                        tint = when {
-                                            mode == EditorMode.WRITE -> activePalette.primary
-                                            mode == EditorMode.SPLIT -> activePalette.primary
-                                            else -> activePalette.inkSecondary
-                                        },
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(activePalette.elevated)
-                                        .padding(1.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                isWriteMode -> activePalette.primary
-                                                isSplitMode -> activePalette.success
-                                                else -> activePalette.secondary
-                                            }
-                                        )
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FloatingPillSurface(
-                            shadowElevation = 3.dp,
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    if (properties.isEmpty() && !isRawYamlMode) {
-                                        propertiesExpanded = true
-                                        showAddPropertyCreator = !showAddPropertyCreator
-                                    } else {
-                                        propertiesExpanded = !propertiesExpanded
-                                    }
-                                },
-                                modifier = Modifier.testTag("editor_properties_toggle")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Tune,
-                                    contentDescription = if (properties.isEmpty() && !isRawYamlMode) "Add property" else "Toggle properties",
-                                    tint = if (properties.isNotEmpty() || showAddPropertyCreator || isRawYamlMode) AmberPrimary else TaupeSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        FloatingPillSurface(shadowElevation = 3.dp) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .height(48.dp)
-                                    .clickable(onClick = onOpenBacklinks)
-                                    .padding(horizontal = 13.dp)
-                                    .testTag("editor_backlinks_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Link,
-                                    contentDescription = stringResource(R.string.cd_backlinks),
-                                    tint = AmberPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (totalLinks == 1) "1 link" else "$totalLinks links",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ParchmentPrimary
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter)
+            }
         )
 
-        // Collapsible Floating Find & Replace pill overlay
+        // Docked Find & Replace bar (sits cleanly beneath the top bar without covering text)
         AnimatedVisibility(
             visible = showFindBar,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .widthIn(max = 700.dp)
-                .padding(start = 12.dp, end = 12.dp, top = 126.dp)
+                .background(palette.sidebar)
         ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = palette.elevated.copy(alpha = if (palette.isDark) 0.94f else 0.97f),
-                shadowElevation = 8.dp,
-                border = BorderStroke(0.75.dp, palette.hairline.copy(alpha = 0.85f)),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("editor_find_replace_bar")
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .widthIn(max = 760.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
@@ -1358,32 +1181,115 @@ fun NoteEditorScreen(
                             }
                         }
                     }
+                    }
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = palette.hairline)
+            }
+        }
+
+        // Main unobstructed editor / reading viewport
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            Crossfade(targetState = state.editorMode, label = "editor_mode_transition") { mode ->
+                when (mode) {
+                    EditorMode.WRITE -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (showProperties) {
+                                EditorPropertiesHeader(isPreviewMode = false)
+                            }
+                            WritePane(
+                                textFieldValue = textFieldValue,
+                                syntaxHighlight = syntaxHighlight,
+                                fontSizeSp = editorFontSp,
+                                scrollState = writeScrollState,
+                                topPadding = if (showProperties) 10.dp else 16.dp,
+                                bottomPadding = 28.dp,
+                                onValueChange = { updated -> applyUserEdit(updated) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    EditorMode.PREVIEW -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (showProperties) {
+                                EditorPropertiesHeader(isPreviewMode = true)
+                            }
+                            MarkdownPreviewWebView(
+                                markdown = textFieldValue.text,
+                                resolvedNormalizedTitles = resolvedNormalizedTitles,
+                                preferredFontSizeSp = previewFontSp,
+                                showFrontmatter = false,
+                                scrollState = previewScrollState,
+                                topPadding = if (showProperties) 10.dp else 16.dp,
+                                bottomPadding = 32.dp,
+                                onWikiLinkClick = onWikiLinkClick,
+                                onTagClick = onTagClick,
+                                onCheckboxToggle = onCheckboxToggle,
+                                resolveAttachmentFile = resolveAttachmentFile,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        }
+                    }
+                    EditorMode.SPLIT -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (showProperties) {
+                                EditorPropertiesHeader(isPreviewMode = false)
+                            }
+                            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                WritePane(
+                                    textFieldValue = textFieldValue,
+                                    syntaxHighlight = syntaxHighlight,
+                                    fontSizeSp = editorFontSp,
+                                    scrollState = writeScrollState,
+                                    topPadding = if (showProperties) 10.dp else 16.dp,
+                                    bottomPadding = 28.dp,
+                                    onValueChange = { updated -> applyUserEdit(updated) },
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                                VerticalDivider(color = palette.hairline)
+                                MarkdownPreviewWebView(
+                                    markdown = textFieldValue.text,
+                                    resolvedNormalizedTitles = resolvedNormalizedTitles,
+                                    preferredFontSizeSp = previewFontSp,
+                                    showFrontmatter = false,
+                                    scrollState = previewScrollState,
+                                    topPadding = if (showProperties) 10.dp else 16.dp,
+                                    bottomPadding = 28.dp,
+                                    onWikiLinkClick = onWikiLinkClick,
+                                    onTagClick = onTagClick,
+                                    onCheckboxToggle = onCheckboxToggle,
+                                    resolveAttachmentFile = resolveAttachmentFile,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Floating Bottom Pill Dock (Toast · [[Wikilink]] Autocomplete · Formatting Pill Bar above keyboard)
+        // Docked Bottom Footer (Toast · [[Wikilink]] Autocomplete · /Slash Menu · Formatting Bar in Write/Split only)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .widthIn(max = 760.dp)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Transient Smart Paste confirmation pill
+            // Transient Smart Paste confirmation chip
             AnimatedVisibility(
                 visible = pasteStatusMessage != null,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 }
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = AmberContainer.copy(alpha = 0.94f),
                     shadowElevation = 4.dp,
                     border = BorderStroke(0.75.dp, AmberPrimary.copy(alpha = 0.35f)),
-                    modifier = Modifier.testTag("editor_paste_status_pill")
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("editor_paste_status_pill")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1413,7 +1319,7 @@ fun NoteEditorScreen(
             ) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(autocompleteMatches, key = { "ac_${it.id}" }) { candidate ->
@@ -1444,25 +1350,28 @@ fun NoteEditorScreen(
                 enter = fadeIn() + slideInVertically { it / 3 },
                 exit = fadeOut() + slideOutVertically { it / 3 }
             ) {
-                SlashCommandPopup(
-                    query = slashTrigger?.query.orEmpty(),
-                    commands = slashMatches,
-                    onSelect = ::handleSlashCommandSelect,
-                    onDismiss = { dismissedSlashStart = slashTrigger?.startIndex }
-                )
+                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    SlashCommandPopup(
+                        query = slashTrigger?.query.orEmpty(),
+                        commands = slashMatches,
+                        onSelect = ::handleSlashCommandSelect,
+                        onDismiss = { dismissedSlashStart = slashTrigger?.startIndex }
+                    )
+                }
             }
 
-            // Floating Formatting Pill Bar above the keyboard
+            // Docked flat Formatting Bar above keyboard (hidden in Read mode)
             AnimatedVisibility(
                 visible = state.editorMode != EditorMode.PREVIEW,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 }
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
             ) {
-                FloatingPillSurface(
-                    shadowElevation = 6.dp,
-                    alphaOverride = if (palette.isDark) 0.88f else 0.92f,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.sidebar)
                 ) {
+                    HorizontalDivider(thickness = 0.75.dp, color = palette.hairline)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier

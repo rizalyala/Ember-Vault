@@ -10,8 +10,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -51,13 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.CopperSecondary
-import com.example.ui.theme.EspressoCanvas
-import com.example.ui.theme.EspressoElevated
-import com.example.ui.theme.EspressoHairline
-import com.example.ui.theme.OnAmber
-import com.example.ui.theme.ParchmentPrimary
+import com.example.ui.theme.EmberTheme
 import com.example.ui.theme.PlusJakartaSansFontFamily
 
 @Composable
@@ -69,6 +63,7 @@ fun NestedFloatingActionButton(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = EmberTheme.palette
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 45f else 0f,
         animationSpec = spring(
@@ -88,7 +83,7 @@ fun NestedFloatingActionButton(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(EspressoCanvas.copy(alpha = 0.46f))
+                    .background(palette.canvas.copy(alpha = 0.52f))
                     .clickable(
                         interactionSource = interactionSource,
                         indication = null,
@@ -100,7 +95,7 @@ fun NestedFloatingActionButton(
 
         Column(
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .windowInsetsPadding(WindowInsets.navigationBars)
@@ -108,18 +103,18 @@ fun NestedFloatingActionButton(
         ) {
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn() + slideInVertically { it / 2 } + scaleIn(initialScale = 0.9f),
-                exit = fadeOut() + slideOutVertically { it / 2 } + scaleOut(targetScale = 0.9f)
+                enter = fadeIn() + slideInVertically { it / 2 } + scaleIn(initialScale = 0.92f),
+                exit = fadeOut() + slideOutVertically { it / 2 } + scaleOut(targetScale = 0.92f)
             ) {
                 Column(
                     horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     NestedFabActionPill(
                         label = "Search",
                         icon = Icons.Filled.Search,
-                        iconTint = CopperSecondary,
-                        iconContainer = EspressoElevated,
+                        iconTint = palette.secondary,
+                        iconContainer = palette.sidebar,
                         testTag = "nested_fab_action_search",
                         onClick = {
                             onExpandedChange(false)
@@ -129,8 +124,8 @@ fun NestedFloatingActionButton(
                     NestedFabActionPill(
                         label = "Daily Note",
                         icon = Icons.Filled.Today,
-                        iconTint = AmberPrimary,
-                        iconContainer = EspressoElevated,
+                        iconTint = palette.primary,
+                        iconContainer = palette.sidebar,
                         testTag = "nested_fab_action_daily_note",
                         onClick = {
                             onExpandedChange(false)
@@ -140,8 +135,8 @@ fun NestedFloatingActionButton(
                     NestedFabActionPill(
                         label = "New Note",
                         icon = Icons.Filled.NoteAdd,
-                        iconTint = OnAmber,
-                        iconContainer = AmberPrimary,
+                        iconTint = palette.onPrimary,
+                        iconContainer = palette.primary,
                         testTag = "nested_fab_action_new_note",
                         onClick = {
                             onExpandedChange(false)
@@ -151,13 +146,12 @@ fun NestedFloatingActionButton(
                 }
             }
 
-            // Primary trigger FAB
             Surface(
                 onClick = { onExpandedChange(!expanded) },
-                shape = RoundedCornerShape(18.dp),
-                color = AmberPrimary,
-                contentColor = OnAmber,
-                shadowElevation = 6.dp,
+                shape = RoundedCornerShape(16.dp),
+                color = palette.primary,
+                contentColor = palette.onPrimary,
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .size(56.dp)
                     .testTag("nested_fab_toggle")
@@ -168,7 +162,7 @@ fun NestedFloatingActionButton(
                         contentDescription = stringResource(
                             if (expanded) R.string.cd_nested_fab_close else R.string.cd_nested_fab_open
                         ),
-                        tint = OnAmber,
+                        tint = palette.onPrimary,
                         modifier = Modifier
                             .size(24.dp)
                             .rotate(rotation)
@@ -188,9 +182,9 @@ private fun NestedFabActionPill(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val palette = EmberTheme.palette
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .testTag(testTag)
@@ -198,11 +192,10 @@ private fun NestedFabActionPill(
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(999.dp),
-            color = EspressoElevated,
-            shadowElevation = 3.dp,
-            modifier = Modifier
-                .border(0.75.dp, EspressoHairline.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                .height(48.dp)
+            color = palette.elevated,
+            border = BorderStroke(0.75.dp, palette.hairline),
+            shadowElevation = 1.dp,
+            modifier = Modifier.height(48.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -215,12 +208,12 @@ private fun NestedFabActionPill(
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.Medium
                     ),
-                    color = ParchmentPrimary
+                    color = palette.inkPrimary
                 )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(iconContainer)
                 ) {

@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.BrightnessAuto
@@ -64,20 +67,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.storage.AppThemeMode
 import com.example.data.storage.EditorTextScale
 import com.example.data.storage.SyncMode
-import com.example.ui.components.FLOATING_TOP_BAR_CONTENT_PADDING
-import com.example.ui.components.FloatingTopBarOverlay
-import com.example.ui.components.rememberFloatingBarScrollController
+import com.example.ui.components.DockedTopBar
+import com.example.ui.components.UtekuBrandLogo
 import com.example.ui.state.EditorMode
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberContainer
@@ -127,12 +129,12 @@ fun SettingsScreen(
     onImportMarkdown: () -> Unit,
     onExportVaultBackup: () -> Unit = {},
     onRebuildIndex: () -> Unit,
+    onReplayOnboarding: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val prefs = state.appPreferences
     val syncSettings = state.syncSettings
     val listState = rememberLazyListState()
-    val barController = rememberFloatingBarScrollController(listState)
 
     var showUnlinkDialog by remember { mutableStateOf(false) }
 
@@ -141,19 +143,65 @@ fun SettingsScreen(
         else SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(syncSettings.lastSyncTime))
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(EspressoCanvas)
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        DockedTopBar(
+            leading = if (showMenuButton) {
+                {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("settings_open_drawer_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_open_sidebar),
+                            tint = ParchmentPrimary
+                        )
+                    }
+                }
+            } else null,
+            title = {
+                Text(
+                    text = stringResource(R.string.nav_settings),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = ParchmentPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            actions = {
+                IconButton(
+                    onClick = onToggleRightSidebar,
+                    modifier = Modifier.testTag("settings_toggle_context_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewSidebar,
+                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
+                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 700.dp)
-                    .nestedScroll(barController.nestedScrollConnection),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = FLOATING_TOP_BAR_CONTENT_PADDING, bottom = 120.dp),
+                    .widthIn(max = 700.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 // 1. APPEARANCE
@@ -428,7 +476,7 @@ fun SettingsScreen(
                                 icon = Icons.Filled.FolderOpen,
                                 iconTint = SageSuccess,
                                 title = stringResource(R.string.vault_manager_title),
-                                subtitle = state.activeVault?.name ?: "Manage vaults & Obsidian imports",
+                                subtitle = state.activeVault?.name ?: "Manage vaults & folder imports",
                                 badge = state.vaults.size.takeIf { it > 1 }?.toString(),
                                 testTag = "settings_nav_vaults",
                                 onClick = onOpenVaults
@@ -488,6 +536,11 @@ fun SettingsScreen(
                     }
                 }
 
+                // 5. ABOUT UTEKU
+                item(key = "section_about") {
+                    AboutUtekuSection(onReplayOnboarding = onReplayOnboarding)
+                }
+
                 item(key = "vault_footer_path") {
                     Text(
                         text = state.vaultPathDisplay,
@@ -500,51 +553,6 @@ fun SettingsScreen(
                 }
             }
         }
-
-        FloatingTopBarOverlay(
-            visible = barController.isVisible,
-            isScrolled = barController.isScrolled,
-            leading = if (showMenuButton) {
-                {
-                    IconButton(
-                        onClick = onOpenDrawer,
-                        modifier = Modifier.testTag("settings_open_drawer_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_open_sidebar),
-                            tint = ParchmentPrimary
-                        )
-                    }
-                }
-            } else null,
-            title = {
-                Text(
-                    text = stringResource(R.string.nav_settings),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = PlusJakartaSansFontFamily,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = ParchmentPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            actions = {
-                IconButton(
-                    onClick = onToggleRightSidebar,
-                    modifier = Modifier.testTag("settings_toggle_context_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ViewSidebar,
-                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
-                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 
     if (showUnlinkDialog) {
@@ -767,5 +775,98 @@ private fun SettingsNavActionRow(
             tint = UmberMuted,
             modifier = Modifier.size(18.dp)
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AboutUtekuSection(
+    onReplayOnboarding: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsSectionHeader(title = stringResource(R.string.about_section_title))
+        SettingsGroupCard {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .padding(16.dp)
+                    .testTag("settings_about_card")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    UtekuBrandLogo(
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.size(60.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = PlusJakartaSansFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ParchmentPrimary
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = AmberGlow,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(AmberContainer)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.app_tagline),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TaupeSecondary
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.app_description_full),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TaupeSecondary
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Offline .md", "Link Graph", "YAML Properties", "Folder Sync").forEach { tag ->
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ParchmentPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(EspressoCard)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(
+                color = EspressoHairline.copy(alpha = 0.4f),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            SettingsNavActionRow(
+                icon = Icons.Filled.AutoAwesome,
+                iconTint = AmberPrimary,
+                title = stringResource(R.string.about_replay_onboarding),
+                subtitle = stringResource(R.string.about_replay_onboarding_subtitle),
+                testTag = "settings_replay_onboarding",
+                onClick = onReplayOnboarding
+            )
+        }
     }
 }

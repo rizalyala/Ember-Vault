@@ -940,7 +940,7 @@ private fun parseBlocks(markdown: String): List<MdBlock> {
             continue
         }
 
-        // Obsidian image embed: ![[attachments/photo.jpg]] or ![[photo.jpg|Caption]]
+        // Wikilink image embed: ![[attachments/photo.jpg]] or ![[photo.jpg|Caption]]
         val obsImg = Regex("""^!\[\[([^\]]+)\]\]$""").find(trimmed)
         if (obsImg != null) {
             val raw = obsImg.groupValues[1]
@@ -964,7 +964,7 @@ private fun parseBlocks(markdown: String): List<MdBlock> {
             continue
         }
 
-        // Blockquote / Obsidian Callout
+        // Blockquote / Callout
         if (trimmed.startsWith(">")) {
             val quoteLines = mutableListOf<String>()
             while (i < lines.size && lines[i].trim().startsWith(">")) {

@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -35,10 +42,9 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Today
-import androidx.compose.material.icons.filled.ViewSidebar
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
@@ -64,7 +70,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -76,25 +81,11 @@ import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
 import com.example.data.storage.NoteSortOrder
 import com.example.data.storage.NoteViewMode
-import com.example.ui.components.FLOATING_TOP_BAR_CONTENT_PADDING
-import com.example.ui.components.FloatingTopBarOverlay
-import com.example.ui.components.rememberFloatingBarScrollController
+import com.example.ui.components.DockedTopBar
 import com.example.ui.state.VaultUiState
 import com.example.ui.state.WorkspaceDestination
-import com.example.ui.theme.AmberContainer
-import com.example.ui.theme.AmberGlow
-import com.example.ui.theme.AmberPrimary
-import com.example.ui.theme.CopperContainer
-import com.example.ui.theme.CopperSecondary
 import com.example.ui.theme.EmberTheme
-import com.example.ui.theme.EspressoCanvas
-import com.example.ui.theme.EspressoHairline
-import com.example.ui.theme.EspressoSidebar
-import com.example.ui.theme.OnAmber
-import com.example.ui.theme.ParchmentPrimary
 import com.example.ui.theme.PlusJakartaSansFontFamily
-import com.example.ui.theme.TaupeSecondary
-import com.example.ui.theme.UmberMuted
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -123,22 +114,16 @@ fun NotesOverviewScreen(
 ) {
     val palette = EmberTheme.palette
     val listState = rememberLazyListState()
-    val barController = rememberFloatingBarScrollController(listState)
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var showFilterTray by remember { mutableStateOf(false) }
+
+    val hasActiveFilter = state.activeFolderFilter != null || state.activeTagFilter != null
+    val isSearchVisible = showSearchBar || state.searchQuery.isNotEmpty()
+    val isFilterVisible = showFilterTray || hasActiveFilter
 
     val sortOrder = state.appPreferences.noteSortOrder
     val viewMode = state.appPreferences.noteViewMode
-
-    val linkCountByNote = remember(allLinks) {
-        val counts = mutableMapOf<String, Int>()
-        allLinks.forEach { link ->
-            counts[link.sourceNoteId] = (counts[link.sourceNoteId] ?: 0) + 1
-            link.targetNoteId?.let { target ->
-                counts[target] = (counts[target] ?: 0) + 1
-            }
-        }
-        counts
-    }
 
     val filteredNotes = remember(
         state.notes,
@@ -179,92 +164,191 @@ fun NotesOverviewScreen(
     val regularRows = remember(regularNotes) { regularNotes.chunked(2) }
     val compactRows = state.appPreferences.compactNoteRows
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(EspressoCanvas)
+            .background(palette.canvas)
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 720.dp)
-                    .nestedScroll(barController.nestedScrollConnection),
-                contentPadding = PaddingValues(top = FLOATING_TOP_BAR_CONTENT_PADDING, bottom = 116.dp)
-            ) {
-                // Soft translucent search pill matching the floating toolbar style
+        DockedTopBar(
+            leading = if (showMenuButton) {
+                {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("notes_open_drawer_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_open_sidebar),
+                            tint = palette.inkPrimary
+                        )
+                    }
+                }
+            } else null,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp
+                        ),
+                        color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${state.notes.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.primaryInk,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.primaryContainer)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            },
+            actions = {
                 if (state.notes.isNotEmpty()) {
-                    item(key = "inline_search_bar") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.elevated.copy(alpha = if (palette.isDark) 0.72f else 0.80f))
-                                .border(
-                                    width = 0.75.dp,
-                                    color = palette.hairline.copy(alpha = 0.75f),
-                                    shape = RoundedCornerShape(999.dp)
-                                )
-                                .padding(start = 16.dp, end = 4.dp)
+                    IconButton(
+                        onClick = {
+                            if (showSearchBar && state.searchQuery.isNotEmpty()) {
+                                onSearchChange("")
+                            }
+                            showSearchBar = !showSearchBar
+                        },
+                        modifier = Modifier.testTag("notes_toggle_search_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSearchVisible) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = stringResource(R.string.cd_search),
+                            tint = if (isSearchVisible) palette.primary else palette.inkSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showFilterTray = !showFilterTray },
+                            modifier = Modifier.testTag("notes_toggle_filter_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = stringResource(R.string.cd_search),
-                                tint = UmberMuted,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = "Filter and sort notes",
+                                tint = if (isFilterVisible) palette.primary else palette.inkSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (state.searchQuery.isEmpty()) {
-                                    Text(
-                                        text = "Search notes…",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = UmberMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BasicTextField(
-                                    value = state.searchQuery,
-                                    onValueChange = onSearchChange,
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ParchmentPrimary),
-                                    cursorBrush = SolidColor(AmberPrimary),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("notes_inline_search_input")
-                                )
-                            }
-                            if (state.searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onSearchChange("") },
-                                    modifier = Modifier.testTag("notes_inline_search_clear")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Clear search",
-                                        tint = TaupeSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                        }
+                        if (hasActiveFilter && !showFilterTray) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 11.dp, end = 11.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.primary)
+                            )
                         }
                     }
                 }
+            }
+        )
 
-                // Clean tonal filter chips (keep 1-tap folder & tag switching always available)
-                if (state.folders.isNotEmpty() || state.tags.isNotEmpty()) {
-                    item(key = "filter_chips_row") {
+        // Docked collapsible search bar (never overlaps scrolled notes)
+        AnimatedVisibility(
+            visible = state.notes.isNotEmpty() && isSearchVisible,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.canvas)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.sidebar)
+                        .border(0.75.dp, palette.hairline, RoundedCornerShape(12.dp))
+                        .padding(start = 12.dp, end = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = palette.inkMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (state.searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search notes…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = state.searchQuery,
+                            onValueChange = onSearchChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.inkPrimary),
+                            cursorBrush = SolidColor(palette.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("notes_inline_search_input")
+                        )
+                    }
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchChange("") },
+                            modifier = Modifier.testTag("notes_inline_search_clear")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear search",
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = palette.hairline.copy(alpha = 0.6f))
+            }
+        }
+
+        // Docked collapsible filter / sort / layout tray
+        AnimatedVisibility(
+            visible = state.notes.isNotEmpty() && isFilterVisible,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.canvas)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (state.folders.isNotEmpty() || state.tags.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             item {
@@ -278,10 +362,10 @@ fun NotesOverviewScreen(
                                     shape = RoundedCornerShape(999.dp),
                                     label = { Text("All") },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = AmberContainer,
-                                        selectedLabelColor = AmberGlow,
-                                        containerColor = EspressoSidebar,
-                                        labelColor = TaupeSecondary
+                                        selectedContainerColor = palette.primaryContainer,
+                                        selectedLabelColor = palette.primaryInk,
+                                        containerColor = palette.sidebar,
+                                        labelColor = palette.inkSecondary
                                     ),
                                     border = null
                                 )
@@ -296,22 +380,22 @@ fun NotesOverviewScreen(
                                         Icon(
                                             imageVector = Icons.Filled.Folder,
                                             contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     },
                                     label = { Text(folder.substringAfterLast('/')) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = AmberContainer,
-                                        selectedLabelColor = AmberGlow,
-                                        selectedLeadingIconColor = AmberPrimary,
-                                        containerColor = EspressoSidebar,
-                                        labelColor = TaupeSecondary,
-                                        iconColor = CopperSecondary
+                                        selectedContainerColor = palette.primaryContainer,
+                                        selectedLabelColor = palette.primaryInk,
+                                        selectedLeadingIconColor = palette.primary,
+                                        containerColor = palette.sidebar,
+                                        labelColor = palette.inkSecondary,
+                                        iconColor = palette.secondary
                                     ),
                                     border = null
                                 )
                             }
-                            items(state.tags.take(6), key = { "tchip_${it.tag}" }) { tagCount ->
+                            items(state.tags.take(8), key = { "tchip_${it.tag}" }) { tagCount ->
                                 val isSelected = state.activeTagFilter == tagCount.tag
                                 FilterChip(
                                     selected = isSelected,
@@ -319,19 +403,147 @@ fun NotesOverviewScreen(
                                     shape = RoundedCornerShape(999.dp),
                                     label = { Text("#${tagCount.tag}") },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = AmberContainer,
-                                        selectedLabelColor = AmberGlow,
-                                        containerColor = EspressoSidebar,
-                                        labelColor = CopperSecondary
+                                        selectedContainerColor = palette.primaryContainer,
+                                        selectedLabelColor = palette.primaryInk,
+                                        containerColor = palette.sidebar,
+                                        labelColor = palette.secondary
                                     ),
                                     border = null
                                 )
                             }
                         }
                     }
-                }
 
-                // Empty State (onboarding guide when vault is empty vs filter empty message)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.sidebar)
+                                    .border(0.75.dp, palette.hairline, RoundedCornerShape(10.dp))
+                                    .clickable { sortMenuExpanded = true }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("notes_sort_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                    contentDescription = stringResource(R.string.cd_notes_sort),
+                                    tint = palette.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = sortOrder.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = palette.inkPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = sortMenuExpanded,
+                                onDismissRequest = { sortMenuExpanded = false },
+                                containerColor = palette.elevated
+                            ) {
+                                NoteSortOrder.entries.forEach { option ->
+                                    val selected = option == sortOrder
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = option.label,
+                                                color = if (selected) palette.primary else palette.inkPrimary,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = palette.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            sortMenuExpanded = false
+                                            onSortOrderChange(option)
+                                        },
+                                        modifier = Modifier.testTag("notes_sort_option_${option.name}")
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (hasActiveFilter) {
+                                Text(
+                                    text = "Reset",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = palette.primary,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onSelectFolderFilter(null)
+                                            onSelectTagFilter(null)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onViewModeChange(
+                                        if (viewMode == NoteViewMode.LIST) NoteViewMode.GRID else NoteViewMode.LIST
+                                    )
+                                },
+                                modifier = Modifier.testTag("notes_view_mode_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (viewMode == NoteViewMode.LIST) {
+                                        Icons.Outlined.GridView
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.ViewList
+                                    },
+                                    contentDescription = stringResource(
+                                        if (viewMode == NoteViewMode.LIST) R.string.cd_notes_view_grid
+                                        else R.string.cd_notes_view_list
+                                    ),
+                                    tint = palette.inkSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = palette.hairline.copy(alpha = 0.6f))
+            }
+        }
+
+        // Clean, unobstructed scrollable note viewport
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 720.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)
+            ) {
                 if (state.notes.isEmpty()) {
                     item(key = "empty_vault_onboarding") {
                         EmptyVaultOnboarding(
@@ -353,132 +565,19 @@ fun NotesOverviewScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.Article,
                                 contentDescription = null,
-                                tint = UmberMuted,
-                                modifier = Modifier.size(44.dp)
+                                tint = palette.inkMuted,
+                                modifier = Modifier.size(40.dp)
                             )
                             Text(
                                 text = stringResource(R.string.empty_search_title),
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = ParchmentPrimary
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.inkPrimary
                             )
                             Text(
                                 text = stringResource(R.string.empty_search_subtitle),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TaupeSecondary
+                                color = palette.inkSecondary
                             )
-                        }
-                    }
-                }
-
-                // Sort dropdown pill + Grid/List toggle
-                if (state.notes.isNotEmpty() && filteredNotes.isNotEmpty()) {
-                    item(key = "sort_and_view_row") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp)
-                        ) {
-                            Box {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = palette.elevated.copy(alpha = if (palette.isDark) 0.72f else 0.84f),
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        0.75.dp,
-                                        palette.hairline.copy(alpha = 0.75f)
-                                    ),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { sortMenuExpanded = true }
-                                        .testTag("notes_sort_button")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Sort,
-                                            contentDescription = stringResource(R.string.cd_notes_sort),
-                                            tint = AmberPrimary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = sortOrder.label,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = ParchmentPrimary,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                                DropdownMenu(
-                                    expanded = sortMenuExpanded,
-                                    onDismissRequest = { sortMenuExpanded = false },
-                                    containerColor = palette.elevated
-                                ) {
-                                    NoteSortOrder.entries.forEach { option ->
-                                        val selected = option == sortOrder
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = option.label,
-                                                    color = if (selected) AmberPrimary else ParchmentPrimary,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                                )
-                                            },
-                                            trailingIcon = if (selected) {
-                                                {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Check,
-                                                        contentDescription = null,
-                                                        tint = AmberPrimary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            } else null,
-                                            onClick = {
-                                                sortMenuExpanded = false
-                                                onSortOrderChange(option)
-                                            },
-                                            modifier = Modifier.testTag("notes_sort_option_${option.name}")
-                                        )
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = palette.elevated.copy(alpha = if (palette.isDark) 0.72f else 0.84f),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    0.75.dp,
-                                    palette.hairline.copy(alpha = 0.75f)
-                                )
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        onViewModeChange(
-                                            if (viewMode == NoteViewMode.LIST) NoteViewMode.GRID else NoteViewMode.LIST
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("notes_view_mode_toggle")
-                                ) {
-                                    Icon(
-                                        imageVector = if (viewMode == NoteViewMode.LIST) {
-                                            Icons.Outlined.GridView
-                                        } else {
-                                            Icons.AutoMirrored.Rounded.ViewList
-                                        },
-                                        contentDescription = stringResource(
-                                            if (viewMode == NoteViewMode.LIST) R.string.cd_notes_view_grid
-                                            else R.string.cd_notes_view_list
-                                        ),
-                                        tint = TaupeSecondary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -488,12 +587,13 @@ fun NotesOverviewScreen(
                     item(key = "pinned_header") {
                         Text(
                             text = "Pinned",
-                            style = MaterialTheme.typography.labelLarge.copy(
+                            style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = PlusJakartaSansFontFamily,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.4.sp
                             ),
-                            color = AmberPrimary,
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 6.dp)
+                            color = palette.primary,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp)
                         )
                     }
                     if (viewMode == NoteViewMode.GRID) {
@@ -533,7 +633,8 @@ fun NotesOverviewScreen(
                                 )
                                 if (index < pinnedNotes.lastIndex || regularNotes.isNotEmpty()) {
                                     HorizontalDivider(
-                                        color = EspressoHairline.copy(alpha = 0.45f),
+                                        thickness = 0.75.dp,
+                                        color = palette.hairline.copy(alpha = 0.5f),
                                         modifier = Modifier.padding(horizontal = 20.dp)
                                     )
                                 }
@@ -542,18 +643,21 @@ fun NotesOverviewScreen(
                     }
                 }
 
-                // Recent / All Notes
+                // All / Recent Notes
                 if (regularNotes.isNotEmpty()) {
-                    item(key = "recent_header") {
-                        Text(
-                            text = "Notes",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = PlusJakartaSansFontFamily,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = UmberMuted,
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp)
-                        )
+                    if (pinnedNotes.isNotEmpty()) {
+                        item(key = "recent_header") {
+                            Text(
+                                text = "Notes",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = PlusJakartaSansFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.4.sp
+                                ),
+                                color = palette.inkMuted,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)
+                            )
+                        }
                     }
                     if (viewMode == NoteViewMode.GRID) {
                         itemsIndexed(regularRows, key = { idx, pair -> "notegrid_${idx}_${pair.first().id}" }) { _, rowItems ->
@@ -592,7 +696,8 @@ fun NotesOverviewScreen(
                                 )
                                 if (index < regularNotes.lastIndex) {
                                     HorizontalDivider(
-                                        color = EspressoHairline.copy(alpha = 0.45f),
+                                        thickness = 0.75.dp,
+                                        color = palette.hairline.copy(alpha = 0.5f),
                                         modifier = Modifier.padding(horizontal = 20.dp)
                                     )
                                 }
@@ -602,77 +707,6 @@ fun NotesOverviewScreen(
                 }
             }
         }
-
-        FloatingTopBarOverlay(
-            visible = barController.isVisible,
-            isScrolled = barController.isScrolled,
-            leading = if (showMenuButton) {
-                {
-                    IconButton(
-                        onClick = onOpenDrawer,
-                        modifier = Modifier.testTag("notes_open_drawer_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_open_sidebar),
-                            tint = ParchmentPrimary
-                        )
-                    }
-                }
-            } else null,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = PlusJakartaSansFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp
-                        ),
-                        color = ParchmentPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (state.notes.size == 1) "1" else "${state.notes.size}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = AmberGlow,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(AmberContainer.copy(alpha = 0.85f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = { onNavigate(WorkspaceDestination.SETTINGS) },
-                    modifier = Modifier.testTag("notes_top_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = stringResource(R.string.nav_settings),
-                        tint = TaupeSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onToggleRightSidebar,
-                    modifier = Modifier.testTag("notes_toggle_context_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ViewSidebar,
-                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
-                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 }
 
@@ -685,6 +719,7 @@ private fun NoteOverviewRow(
     onTogglePin: () -> Unit,
     onTagClick: (String) -> Unit
 ) {
+    val palette = EmberTheme.palette
     val dateLabel = remember(note.modifiedAt) {
         SimpleDateFormat("MMM d", Locale.US).format(Date(note.modifiedAt))
     }
@@ -712,7 +747,7 @@ private fun NoteOverviewRow(
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = ParchmentPrimary,
+                    color = palette.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -721,7 +756,7 @@ private fun NoteOverviewRow(
                     Text(
                         text = note.excerpt,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TaupeSecondary,
+                        color = palette.inkSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 6.dp)
@@ -735,7 +770,7 @@ private fun NoteOverviewRow(
                 Icon(
                     imageVector = if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                     contentDescription = stringResource(R.string.cd_pin_note),
-                    tint = if (note.isPinned) AmberPrimary else UmberMuted.copy(alpha = 0.45f),
+                    tint = if (note.isPinned) palette.primary else palette.inkMuted.copy(alpha = 0.45f),
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -756,7 +791,7 @@ private fun NoteOverviewRow(
                     dateLabel
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = UmberMuted,
+                color = palette.inkMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -765,10 +800,10 @@ private fun NoteOverviewRow(
                 Text(
                     text = "#$tag",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CopperSecondary,
+                    color = palette.secondary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(CopperContainer.copy(alpha = 0.55f))
+                        .background(palette.secondaryContainer.copy(alpha = 0.65f))
                         .clickable { onTagClick(tag) }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
@@ -793,14 +828,14 @@ private fun NoteGridCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = palette.elevated.copy(alpha = if (palette.isDark) 0.85f else 0.96f),
-        border = androidx.compose.foundation.BorderStroke(
+        shape = RoundedCornerShape(14.dp),
+        color = palette.sidebar,
+        border = BorderStroke(
             0.75.dp,
-            if (note.isPinned) AmberPrimary.copy(alpha = 0.45f) else palette.hairline.copy(alpha = 0.8f)
+            if (note.isPinned) palette.primary.copy(alpha = 0.5f) else palette.hairline
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("note_grid_card_${note.id}")
     ) {
@@ -819,7 +854,7 @@ private fun NoteGridCard(
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = ParchmentPrimary,
+                    color = palette.inkPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -833,7 +868,7 @@ private fun NoteGridCard(
                     Icon(
                         imageVector = if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                         contentDescription = stringResource(R.string.cd_pin_note),
-                        tint = if (note.isPinned) AmberPrimary else UmberMuted.copy(alpha = 0.45f),
+                        tint = if (note.isPinned) palette.primary else palette.inkMuted.copy(alpha = 0.45f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -842,7 +877,7 @@ private fun NoteGridCard(
                 Text(
                     text = note.excerpt,
                     style = MaterialTheme.typography.bodySmall,
-                    color = TaupeSecondary,
+                    color = palette.inkSecondary,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 8.dp, top = 2.dp, bottom = 8.dp)
@@ -860,7 +895,7 @@ private fun NoteGridCard(
                 Text(
                     text = dateLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = UmberMuted,
+                    color = palette.inkMuted,
                     maxLines = 1,
                     modifier = Modifier.weight(1f, fill = false)
                 )
@@ -868,12 +903,12 @@ private fun NoteGridCard(
                     Text(
                         text = "#$tag",
                         style = MaterialTheme.typography.labelSmall,
-                        color = CopperSecondary,
+                        color = palette.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(CopperContainer.copy(alpha = 0.55f))
+                            .background(palette.secondaryContainer.copy(alpha = 0.65f))
                             .clickable { onTagClick(tag) }
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     )
@@ -890,30 +925,31 @@ private fun EmptyVaultOnboarding(
     onImportMarkdown: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val palette = EmberTheme.palette
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 48.dp)
+            .padding(horizontal = 24.dp, vertical = 56.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(64.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(AmberContainer.copy(alpha = 0.8f))
+                .size(60.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.primaryContainer)
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.Article,
                 contentDescription = null,
-                tint = AmberPrimary,
-                modifier = Modifier.size(30.dp)
+                tint = palette.primary,
+                modifier = Modifier.size(28.dp)
             )
         }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = "Your notes live here",
@@ -921,12 +957,12 @@ private fun EmptyVaultOnboarding(
                     fontFamily = PlusJakartaSansFontFamily,
                     fontWeight = FontWeight.SemiBold
                 ),
-                color = ParchmentPrimary
+                color = palette.inkPrimary
             )
             Text(
                 text = "Simple Markdown notes stored privately on your device.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = TaupeSecondary
+                color = palette.inkSecondary
             )
         }
 
@@ -937,10 +973,10 @@ private fun EmptyVaultOnboarding(
         ) {
             Button(
                 onClick = onCreateFirstNote,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AmberPrimary,
-                    contentColor = OnAmber
+                    containerColor = palette.primary,
+                    contentColor = palette.onPrimary
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -951,21 +987,18 @@ private fun EmptyVaultOnboarding(
                 Spacer(Modifier.width(6.dp))
                 Text("New Note")
             }
-            Button(
+            OutlinedButton(
                 onClick = onOpenDailyNote,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = EspressoSidebar,
-                    contentColor = ParchmentPrimary
-                ),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.75.dp, palette.hairline),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
                     .testTag("onboarding_daily_note_button")
             ) {
-                Icon(Icons.Filled.Today, contentDescription = null, tint = AmberPrimary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Today, contentDescription = null, tint = palette.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Daily Note")
+                Text("Daily Note", color = palette.inkPrimary)
             }
         }
 
@@ -975,39 +1008,30 @@ private fun EmptyVaultOnboarding(
         ) {
             OutlinedButton(
                 onClick = onImportMarkdown,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.75.dp, palette.hairline),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
                     .testTag("onboarding_import_md_button")
             ) {
-                Icon(Icons.Filled.FileUpload, contentDescription = null, tint = CopperSecondary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Filled.FileUpload, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Import .md", color = ParchmentPrimary)
+                Text("Import .md", color = palette.inkPrimary)
             }
             OutlinedButton(
                 onClick = onOpenSettings,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.75.dp, palette.hairline),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
                     .testTag("onboarding_sync_folder_button")
             ) {
-                Icon(Icons.Filled.Sync, contentDescription = null, tint = CopperSecondary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Filled.Sync, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Sync folder", color = ParchmentPrimary)
+                Text("Sync folder", color = palette.inkPrimary)
             }
         }
-
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Tip: type [[Note]] to link ideas or #tag to organize.",
-            style = MaterialTheme.typography.labelMedium,
-            color = UmberMuted,
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(EspressoSidebar.copy(alpha = 0.75f))
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-        )
     }
 }

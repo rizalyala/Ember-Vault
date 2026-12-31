@@ -18,7 +18,7 @@ object StarterContent {
                 ## Quick ideas
                 - Link notes with [[Vault Guide]] to see connections grow in Graph View.
                 - Add `#tags` anywhere to organize ideas without rigid folders.
-                - Open **Vaults** from the sidebar footer to switch vaults or import an existing Obsidian vault.
+                - Open **Vaults** from the sidebar footer to switch vaults or import an existing vault.
 
                 > [!tip] Offline-first
                 > Your notes, folders, tags, Trash, and version history stay isolated per vault.

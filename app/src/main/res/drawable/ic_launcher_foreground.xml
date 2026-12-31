@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_uteku_fg_1798493901462"
+        android:drawable="@drawable/img_uteku_logo"
         android:gravity="center" />
 </layer-list>

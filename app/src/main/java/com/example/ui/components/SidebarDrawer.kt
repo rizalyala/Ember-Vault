@@ -315,14 +315,20 @@ fun SidebarDrawerContent(
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
-                // Soft Obsidian-style Vault Header
+                // Soft Vault Header
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
+                    UtekuBrandLogo(
+                        shape = RoundedCornerShape(11.dp),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("drawer_brand_logo")
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.app_name),
@@ -845,7 +851,7 @@ fun SidebarDrawerContent(
                     )
                 }
 
-                // Obsidian-style Active Vault Switcher Footer
+                // Active Vault Switcher Footer
                 HorizontalDivider(color = EspressoHairline.copy(alpha = 0.45f))
                 val activeVault = state.activeVault
                 Surface(

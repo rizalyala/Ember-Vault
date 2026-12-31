@@ -81,7 +81,7 @@ fun VaultSwitcherSheet(
     activeVaultId: String?,
     onSelectVault: (String) -> Unit,
     onNewVaultClick: () -> Unit,
-    onImportObsidianClick: () -> Unit,
+    onImportVaultClick: () -> Unit,
     onManageVaultsClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -272,7 +272,7 @@ fun VaultSwitcherSheet(
                 OutlinedButton(
                     onClick = {
                         onDismiss()
-                        onImportObsidianClick()
+                        onImportVaultClick()
                     },
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, palette.outlineStrong),
@@ -603,7 +603,7 @@ private fun VaultModeOptionCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ObsidianImportPreviewDialog(
+fun VaultImportPreviewDialog(
     state: VaultImportState,
     onConfirmImport: (vaultName: String, linkAndSync: Boolean) -> Unit,
     onOpenExistingVault: (vaultId: String) -> Unit,

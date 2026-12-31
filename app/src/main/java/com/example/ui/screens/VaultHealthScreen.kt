@@ -48,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.NoteEntity
 import com.example.data.parser.DuplicateGroup
-import com.example.ui.components.FLOATING_TOP_BAR_CONTENT_PADDING
-import com.example.ui.components.FloatingTopBarOverlay
-import com.example.ui.components.rememberFloatingBarScrollController
+import com.example.ui.components.DockedTopBar
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGlow
@@ -99,21 +96,63 @@ fun VaultHealthScreen(
     val report = state.healthReport
     val selectedKeepByHash = remember { mutableStateMapOf<String, String>() }
     val listState = rememberLazyListState()
-    val barController = rememberFloatingBarScrollController(listState)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(EspressoCanvas)
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        DockedTopBar(
+            leading = if (showMenuButton) {
+                {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_open_sidebar),
+                            tint = ParchmentPrimary
+                        )
+                    }
+                }
+            } else null,
+            title = {
+                Text(
+                    text = stringResource(R.string.nav_health),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = ParchmentPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            actions = {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("health_refresh_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.cd_refresh_health),
+                        tint = ParchmentPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 720.dp)
-                    .nestedScroll(barController.nestedScrollConnection),
-                contentPadding = PaddingValues(top = FLOATING_TOP_BAR_CONTENT_PADDING, bottom = 116.dp)
+                    .widthIn(max = 720.dp),
+                contentPadding = PaddingValues(top = 0.dp, bottom = 96.dp)
             ) {
                 // Summary Strip
                 item(key = "health_summary") {
@@ -350,48 +389,6 @@ fun VaultHealthScreen(
                 }
             }
         }
-
-        FloatingTopBarOverlay(
-            visible = barController.isVisible,
-            isScrolled = barController.isScrolled,
-            leading = if (showMenuButton) {
-                {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_open_sidebar),
-                            tint = ParchmentPrimary
-                        )
-                    }
-                }
-            } else null,
-            title = {
-                Text(
-                    text = stringResource(R.string.nav_health),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = PlusJakartaSansFontFamily,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = ParchmentPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            actions = {
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.testTag("health_refresh_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = stringResource(R.string.cd_refresh_health),
-                        tint = ParchmentPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 }
 

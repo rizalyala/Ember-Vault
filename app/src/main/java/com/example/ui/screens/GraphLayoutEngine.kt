@@ -88,7 +88,7 @@ internal fun folderBucketIndex(topFolder: String): Int {
 }
 
 /**
- * Matches a single Obsidian-style graph query clause against a note or tag node.
+ * Matches a single graph query clause against a note or tag node.
  * Supports `path:<folder>`, `tag:<name>` / `#<name>`, and plain case-insensitive substring matching.
  */
 internal fun matchesGraphQuery(
@@ -238,7 +238,7 @@ internal fun buildGraphData(
         }
     }
 
-    // Optional Obsidian-style tag nodes linked to visible notes carrying each tag
+    // Optional tag nodes linked to visible notes carrying each tag
     val tagNodeIds = linkedMapOf<String, String>() // tagNodeId -> tagName
     if (filter.showTags) {
         candidateNoteIds.forEach { noteId ->

@@ -63,7 +63,8 @@ data class AppPreferences(
     val smartListContinuation: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val noteSortOrder: NoteSortOrder = NoteSortOrder.MODIFIED_DESC,
-    val noteViewMode: NoteViewMode = NoteViewMode.LIST
+    val noteViewMode: NoteViewMode = NoteViewMode.LIST,
+    val hasCompletedOnboarding: Boolean = false
 )
 
 class SyncPreferences(private val context: Context) {
@@ -84,6 +85,7 @@ class SyncPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("app_theme_mode")
         val NOTE_SORT_ORDER = stringPreferencesKey("note_sort_order")
         val NOTE_VIEW_MODE = stringPreferencesKey("note_view_mode")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
     val settingsFlow: Flow<SyncSettings> = context.syncDataStore.data.map { prefs ->
@@ -122,7 +124,8 @@ class SyncPreferences(private val context: Context) {
             smartListContinuation = prefs[Keys.SMART_LIST_CONTINUATION] ?: true,
             themeMode = themeMode,
             noteSortOrder = sortOrder,
-            noteViewMode = viewMode
+            noteViewMode = viewMode,
+            hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false
         )
     }
 
@@ -165,6 +168,12 @@ class SyncPreferences(private val context: Context) {
     suspend fun setNoteViewMode(mode: NoteViewMode) {
         context.syncDataStore.edit { prefs ->
             prefs[Keys.NOTE_VIEW_MODE] = mode.name
+        }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_COMPLETED] = completed
         }
     }
 

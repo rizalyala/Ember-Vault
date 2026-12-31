@@ -1,6 +1,6 @@
 {
   "name": "Uteku",
-  "description": "Local-first Markdown note vault with bidirectional link graph, custom CSS snippet library, and folder sync.",
+  "description": "Offline-first Markdown note vault with nested folders, wikilinks, interactive graph view, YAML properties, version history, and device folder sync.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

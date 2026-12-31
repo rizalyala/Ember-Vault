@@ -38,7 +38,7 @@
     <string name="vault_action_new">New vault</string>
     <string name="vault_action_new_short">New</string>
     <string name="vault_action_import">Import</string>
-    <string name="vault_action_import_obsidian">Import Obsidian</string>
+    <string name="vault_action_import_vault">Import vault</string>
     <string name="vault_action_switch">Open vault</string>
     <string name="vault_action_open">Open</string>
     <string name="vault_action_rename">Rename</string>
@@ -69,7 +69,7 @@
     <string name="vault_import_scanning_title">Scanning vault</string>
     <string name="vault_import_progress_title">Importing vault</string>
     <string name="vault_import_error_title">Could not import folder</string>
-    <string name="vault_import_preview_title">Import Obsidian vault</string>
+    <string name="vault_import_preview_title">Import vault</string>
     <string name="vault_import_duplicate_hint">Open the existing vault or import a separate copy.</string>
     <string name="vault_import_mode_link">Link &amp; sync</string>
     <string name="vault_import_mode_link_desc">Keep synced with this folder</string>
@@ -78,7 +78,7 @@
     <string name="vault_import_confirm">Import vault</string>
     <string name="vault_rename_title">Rename vault</string>
     <string name="vault_empty_title">No vaults yet</string>
-    <string name="vault_empty_body">Create a fresh vault or import an existing Obsidian folder with notes and folders.</string>
+    <string name="vault_empty_body">Create a fresh vault or import an existing folder with notes and folders.</string>
     <string name="vault_action_export_zip">Export ZIP backup</string>
     <string name="settings_export_zip_title">Export backup (.zip)</string>
     <string name="settings_export_zip_subtitle">Notes, folders, and images</string>
@@ -124,4 +124,25 @@
     <string name="move_blocked_cycle">Can\'t move into itself</string>
     <string name="empty_folder_label">Empty folder</string>
     <string name="move_to_root_label">Move to root (no folder)</string>
+    <string name="cd_uteku_logo">Uteku kraken emblem logo</string>
+    <string name="app_tagline">Private, interconnected Markdown notes</string>
+    <string name="app_description_full">Uteku stores your notes as plain .md files inside private local vaults—with nested folders, [[wikilinks]], an interactive link graph, structured YAML properties, version snapshots, and optional device folder sync.</string>
+    <string name="about_section_title">About Uteku</string>
+    <string name="about_replay_onboarding">Replay onboarding guide</string>
+    <string name="about_replay_onboarding_subtitle">Revisit the interactive feature walkthrough and quick setup</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_finish">Start writing</string>
+    <string name="onboarding_slide_1_title">Think in clean Markdown.</string>
+    <string name="onboarding_slide_1_body">Private .md notes stored locally on your device—fast, portable, and yours forever.</string>
+    <string name="onboarding_slide_2_title">Write cleanly. Link ideas.</string>
+    <string name="onboarding_slide_2_body">Switch effortlessly between reading, Markdown writing, and [[wikilinks]] across your vault.</string>
+    <string name="onboarding_slide_3_title">Structured metadata, zero lock-in.</string>
+    <string name="onboarding_slide_3_body">Organize notes with YAML properties, keep 30-day version history, or sync with any device folder.</string>
+    <string name="onboarding_slide_4_title">Set up your space.</string>
+    <string name="onboarding_slide_4_body">Choose your theme and how your first vault starts.</string>
+    <string name="onboarding_pillar_markdown">Plain .md files · Readable anywhere</string>
+    <string name="onboarding_pillar_links">[[Wikilinks]] &amp; graph · Connected ideas</string>
+    <string name="onboarding_pillar_private">Local-first · Optional folder sync</string>
 </resources>

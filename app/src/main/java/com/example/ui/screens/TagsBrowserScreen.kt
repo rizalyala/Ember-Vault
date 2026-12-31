@@ -35,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,9 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.components.FLOATING_TOP_BAR_CONTENT_PADDING
-import com.example.ui.components.FloatingTopBarOverlay
-import com.example.ui.components.rememberFloatingBarScrollController
+import com.example.ui.components.DockedTopBar
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGlow
@@ -71,14 +68,84 @@ fun TagsBrowserScreen(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
-    val barController = rememberFloatingBarScrollController(listState)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(EspressoCanvas)
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        DockedTopBar(
+            leading = if (showMenuButton) {
+                {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_open_sidebar),
+                            tint = ParchmentPrimary
+                        )
+                    }
+                }
+            } else null,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Tags",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ParchmentPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (state.tags.isNotEmpty()) {
+                        Text(
+                            text = "${state.tags.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = AmberGlow,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(AmberContainer.copy(alpha = 0.85f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            },
+            actions = {
+                IconButton(
+                    onClick = onOpenQuickSwitcher,
+                    modifier = Modifier.testTag("tags_quick_switcher_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "Quick switcher",
+                        tint = ParchmentPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onToggleRightSidebar,
+                    modifier = Modifier.testTag("tags_toggle_context_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewSidebar,
+                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
+                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
             if (state.tags.isEmpty()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -98,9 +165,8 @@ fun TagsBrowserScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 720.dp)
-                        .nestedScroll(barController.nestedScrollConnection),
-                    contentPadding = PaddingValues(top = FLOATING_TOP_BAR_CONTENT_PADDING, bottom = 116.dp)
+                        .widthIn(max = 720.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)
                 ) {
                     item {
                         Text(
@@ -191,74 +257,5 @@ fun TagsBrowserScreen(
                 }
             }
         }
-
-        FloatingTopBarOverlay(
-            visible = barController.isVisible,
-            isScrolled = barController.isScrolled,
-            leading = if (showMenuButton) {
-                {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_open_sidebar),
-                            tint = ParchmentPrimary
-                        )
-                    }
-                }
-            } else null,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Tags",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = PlusJakartaSansFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = ParchmentPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (state.tags.isNotEmpty()) {
-                        Text(
-                            text = "${state.tags.size}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = AmberGlow,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(AmberContainer.copy(alpha = 0.85f))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = onOpenQuickSwitcher,
-                    modifier = Modifier.testTag("tags_quick_switcher_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = "Quick switcher",
-                        tint = ParchmentPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onToggleRightSidebar,
-                    modifier = Modifier.testTag("tags_toggle_context_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ViewSidebar,
-                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
-                        tint = if (isRightSidebarOpen) AmberPrimary else TaupeSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 }

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -98,8 +99,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteLinkEntity
+import com.example.ui.components.DockedTopBar
 import com.example.ui.components.FloatingPillSurface
-import com.example.ui.components.FloatingTopBarOverlay
 import com.example.ui.state.GraphFilterState
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.EmberPalette
@@ -324,14 +325,167 @@ fun GraphViewScreen(
     val activeNoteId = state.activeNote?.id
     val localCenterId = if (filter.localOnly) effectiveLocalCenterId else null
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(palette.canvas)
     ) {
+        DockedTopBar(
+            leading = if (showMenuButton) {
+                {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("graph_open_drawer_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_open_sidebar),
+                            tint = palette.inkPrimary
+                        )
+                    }
+                }
+            } else null,
+            title = {
+                val noteNodeCount = nodes.count { !it.isTag && !it.isUnresolved }
+                val tagNodeCount = nodes.count { it.isTag }
+                Column(verticalArrangement = Arrangement.Center) {
+                    Text(
+                        text = stringResource(R.string.nav_graph),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = buildString {
+                            append("$noteNodeCount ${if (noteNodeCount == 1) "note" else "notes"}")
+                            if (tagNodeCount > 0) append(" · $tagNodeCount ${if (tagNodeCount == 1) "tag" else "tags"}")
+                            append(" · ${edges.size} ${if (edges.size == 1) "link" else "links"}")
+                            if (filter.localOnly) append(" · Local")
+                            else if (filter.folderFilter != null) {
+                                append(" · ${filter.folderFilter.ifEmpty { "Root" }}")
+                            }
+                            if (filter.tagFilter != null) append(" · #${filter.tagFilter}")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            actions = {
+                IconButton(
+                    onClick = onOpenQuickSwitcher,
+                    modifier = Modifier.testTag("graph_quick_switcher_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = stringResource(R.string.cd_search),
+                        tint = palette.inkPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onToggleRightSidebar,
+                    modifier = Modifier.testTag("graph_toggle_context_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewSidebar,
+                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
+                        tint = if (isRightSidebarOpen) palette.primary else palette.inkSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { showFilterPanel = !showFilterPanel },
+                        modifier = Modifier.testTag("graph_filter_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = "Graph display options",
+                            tint = if (showFilterPanel || hasNonDefaultFilters) palette.primary else palette.inkPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (hasNonDefaultFilters && !showFilterPanel) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 10.dp, end = 10.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(palette.primary)
+                        )
+                    }
+                }
+            }
+        )
+
+        // Flat docked filter bar directly beneath the top bar (never covers the canvas)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .background(palette.canvas)
+                .padding(start = 16.dp, end = 4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = if (filter.searchQuery.isNotBlank()) palette.primary else palette.inkMuted,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (filter.searchQuery.isEmpty()) {
+                    Text(
+                        text = "Filter graph (path:, #tag, text)…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = filter.searchQuery,
+                    onValueChange = { q -> onUpdateFilter { it.copy(searchQuery = q) } },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = palette.inkPrimary),
+                    cursorBrush = SolidColor(palette.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("graph_search_input")
+                )
+            }
+            if (filter.searchQuery.isNotEmpty()) {
+                IconButton(
+                    onClick = { onUpdateFilter { it.copy(searchQuery = "") } },
+                    modifier = Modifier.testTag("graph_search_clear")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Clear search",
+                        tint = palette.inkSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = palette.hairline.copy(alpha = if (palette.isDark) 0.65f else 0.8f)
+        )
+
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .onSizeChanged { newSize ->
                     if (viewportSize != newSize) {
                         viewportSize = newSize
@@ -476,7 +630,7 @@ fun GraphViewScreen(
                 val _tick = frameTick
                 val center = Offset(size.width / 2f, size.height / 2f)
 
-                // Minimal flat Obsidian-style canvas (no radial glow or background dot grid)
+                // Minimal flat canvas (no radial glow or background dot grid)
                 drawRect(color = palette.canvas)
 
                 val selectedNeighbors = selectedNodeId?.let { adjacency[it].orEmpty() + it }
@@ -560,7 +714,7 @@ fun GraphViewScreen(
                     }
                 }
 
-                // Draw clean flat Obsidian-style nodes
+                // Draw clean flat graph nodes
                 val labelTextSize = 11.0f * densityPx * zoomScale.coerceIn(0.78f, 1.12f)
                 val selectedTextSize = 12.6f * densityPx * zoomScale.coerceIn(0.86f, 1.18f)
                 val zoomFadeAlpha = ((zoomScale - filter.textFadeThreshold) / 0.35f).coerceIn(0f, 1f)
@@ -669,67 +823,7 @@ fun GraphViewScreen(
                 }
             }
 
-            // Compact in-graph search & filter bar directly under the top bar
-            FloatingPillSurface(
-                shape = RoundedCornerShape(999.dp),
-                shadowElevation = 3.dp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 68.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(start = 14.dp, end = 2.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = if (filter.searchQuery.isNotBlank()) palette.primary else palette.inkMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (filter.searchQuery.isEmpty()) {
-                            Text(
-                                text = "Filter graph (path:, #tag, text)…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = filter.searchQuery,
-                            onValueChange = { q -> onUpdateFilter { it.copy(searchQuery = q) } },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(color = palette.inkPrimary),
-                            cursorBrush = SolidColor(palette.primary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("graph_search_input")
-                        )
-                    }
-                    if (filter.searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onUpdateFilter { it.copy(searchQuery = "") } },
-                            modifier = Modifier.testTag("graph_search_clear")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear search",
-                                tint = palette.inkSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Dynamic, tappable folder legend row below search bar
+            // Dynamic, tappable folder legend row along top edge of the canvas
             if ((vaultFolderBuckets.isNotEmpty() || filter.showUnresolved || filter.showTags) && !showFilterPanel) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -737,7 +831,7 @@ fun GraphViewScreen(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 122.dp)
+                        .padding(start = 12.dp, end = 12.dp, top = 10.dp)
                 ) {
                     items(vaultFolderBuckets.take(5), key = { "legend_${it.first}" }) { (folder, count) ->
                         val isFolderSelected = filter.folderFilter == folder
@@ -784,14 +878,14 @@ fun GraphViewScreen(
                 }
             }
 
-            // Collapsible Obsidian-style Graph Settings Panel
+            // Collapsible Graph Settings Panel
             androidx.compose.animation.AnimatedVisibility(
                 visible = showFilterPanel,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + slideInVertically { -it / 3 },
                 exit = fadeOut() + slideOutVertically { -it / 3 },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 122.dp, end = 14.dp, start = 14.dp)
+                    .padding(top = 10.dp, end = 14.dp, start = 14.dp)
             ) {
                 GraphSettingsPanel(
                     filter = filter,
@@ -875,7 +969,7 @@ fun GraphViewScreen(
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(start = 16.dp, bottom = 22.dp)
             ) {
-                FloatingPillSurface(shadowElevation = 4.dp) {
+                FloatingPillSurface(shadowElevation = 2.dp) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -910,7 +1004,7 @@ fun GraphViewScreen(
                 }
                 FloatingPillSurface(
                     shape = CircleShape,
-                    shadowElevation = 4.dp,
+                    shadowElevation = 2.dp,
                     modifier = Modifier.size(48.dp)
                 ) {
                     IconButton(
@@ -1117,107 +1211,6 @@ fun GraphViewScreen(
                 }
             }
         }
-
-        // Floating top pills stay stably visible on Graph View (dragging pans the canvas)
-        FloatingTopBarOverlay(
-            visible = true,
-            isScrolled = false,
-            scrimHeight = 76.dp,
-            leading = if (showMenuButton) {
-                {
-                    IconButton(
-                        onClick = onOpenDrawer,
-                        modifier = Modifier.testTag("graph_open_drawer_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_open_sidebar),
-                            tint = palette.inkPrimary
-                        )
-                    }
-                }
-            } else null,
-            title = {
-                val noteNodeCount = nodes.count { !it.isTag && !it.isUnresolved }
-                val tagNodeCount = nodes.count { it.isTag }
-                Column(verticalArrangement = Arrangement.Center) {
-                    Text(
-                        text = stringResource(R.string.nav_graph),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = PlusJakartaSansFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = palette.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = buildString {
-                            append("$noteNodeCount ${if (noteNodeCount == 1) "note" else "notes"}")
-                            if (tagNodeCount > 0) append(" · $tagNodeCount ${if (tagNodeCount == 1) "tag" else "tags"}")
-                            append(" · ${edges.size} ${if (edges.size == 1) "link" else "links"}")
-                            if (filter.localOnly) append(" · Local")
-                            else if (filter.folderFilter != null) {
-                                append(" · ${filter.folderFilter.ifEmpty { "Root" }}")
-                            }
-                            if (filter.tagFilter != null) append(" · #${filter.tagFilter}")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.inkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = onOpenQuickSwitcher,
-                    modifier = Modifier.testTag("graph_quick_switcher_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = stringResource(R.string.cd_search),
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onToggleRightSidebar,
-                    modifier = Modifier.testTag("graph_toggle_context_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ViewSidebar,
-                        contentDescription = stringResource(R.string.cd_open_context_sidebar),
-                        tint = if (isRightSidebarOpen) palette.primary else palette.inkSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Box {
-                    IconButton(
-                        onClick = { showFilterPanel = !showFilterPanel },
-                        modifier = Modifier.testTag("graph_filter_toggle")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = "Graph display options",
-                            tint = if (showFilterPanel || hasNonDefaultFilters) palette.primary else palette.inkPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    if (hasNonDefaultFilters && !showFilterPanel) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 10.dp, end = 10.dp)
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(palette.primary)
-                        )
-                    }
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 }
 

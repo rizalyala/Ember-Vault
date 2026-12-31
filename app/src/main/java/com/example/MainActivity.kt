@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.export.NotePdfExporter
 import com.example.data.local.NoteEntity
 import com.example.data.storage.VaultProfile
+import com.example.data.storage.VaultStorageMode
 import com.example.ui.components.BacklinksBottomSheet
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.CreateVaultDialog
@@ -67,7 +68,7 @@ import com.example.ui.components.DeleteVaultConfirmDialog
 import com.example.ui.components.MoveDestinationPickerDialog
 import com.example.ui.components.MoveNoteToFolderDialog
 import com.example.ui.components.NestedFloatingActionButton
-import com.example.ui.components.ObsidianImportPreviewDialog
+import com.example.ui.components.VaultImportPreviewDialog
 import com.example.ui.components.QuickCaptureSheet
 import com.example.ui.components.QuickSwitcherDialog
 import com.example.ui.components.RenameVaultDialog
@@ -78,6 +79,7 @@ import com.example.ui.components.VaultSwitcherSheet
 import com.example.ui.screens.GraphViewScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesOverviewScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TagsBrowserScreen
 import com.example.ui.screens.TrashBinScreen
@@ -167,6 +169,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
     var deleteVaultTarget by remember { mutableStateOf<VaultProfile?>(null) }
     var pendingInsertedImagePath by remember { mutableStateOf<String?>(null) }
     var pendingBackupVaultId by remember { mutableStateOf<String?>(null) }
+    var isOnboardingReplayOpen by remember { mutableStateOf(false) }
 
     // Zero-permission SAF launchers
     val pickSyncFolderLauncher = rememberLauncherForActivityResult(
@@ -181,7 +184,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            viewModel.startObsidianImportScan(uri)
+            viewModel.startVaultImportScan(uri)
         }
     }
 
@@ -273,6 +276,22 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
     }
 
     EmberVaultTheme(themeMode = state.appPreferences.themeMode) {
+        if (!state.isInitialized) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(EspressoCanvas)
+            )
+            return@EmberVaultTheme
+        }
+
+        val showOnboarding = !state.appPreferences.hasCompletedOnboarding || isOnboardingReplayOpen
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(EspressoCanvas)
+        ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -282,10 +301,12 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
 
         // Handle system Back cleanly across nested FAB, sidebars, and sub-screens
         BackHandler(
-            enabled = isNestedFabExpanded ||
-                state.isRightSidebarOpen ||
-                (!isExpandedWidth && drawerState.isOpen) ||
-                state.destination != WorkspaceDestination.NOTES
+            enabled = !showOnboarding && (
+                isNestedFabExpanded ||
+                    state.isRightSidebarOpen ||
+                    (!isExpandedWidth && drawerState.isOpen) ||
+                    state.destination != WorkspaceDestination.NOTES
+                )
         ) {
             when {
                 isNestedFabExpanded -> isNestedFabExpanded = false
@@ -587,7 +608,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                         createVaultFolderName = null
                                         showCreateVaultDialog = true
                                     },
-                                    onImportObsidianClick = {
+                                    onImportVaultClick = {
                                         pickImportVaultFolderLauncher.launch(null)
                                     },
                                     onRenameVaultClick = { profile -> renameVaultTarget = profile },
@@ -635,7 +656,8 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                         pendingBackupVaultId = state.activeVault?.id
                                         exportVaultZipLauncher.launch(viewModel.suggestBackupFileName(state.activeVault))
                                     },
-                                    onRebuildIndex = { viewModel.rebuildVaultIndex() }
+                                    onRebuildIndex = { viewModel.rebuildVaultIndex() },
+                                    onReplayOnboarding = { isOnboardingReplayOpen = true }
                                 )
                             }
                         }
@@ -999,7 +1021,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         )
     }
 
-    // Obsidian-style Vault Switcher Sheet
+    // Vault Switcher Sheet
     if (showVaultSwitcherSheet) {
         VaultSwitcherSheet(
             vaults = state.vaults,
@@ -1010,7 +1032,7 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                 createVaultFolderName = null
                 showCreateVaultDialog = true
             },
-            onImportObsidianClick = {
+            onImportVaultClick = {
                 pickImportVaultFolderLauncher.launch(null)
             },
             onManageVaultsClick = {
@@ -1045,11 +1067,11 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
         )
     }
 
-    // Obsidian Vault Import Preview / Progress Dialog
-    ObsidianImportPreviewDialog(
+    // Vault Import Preview / Progress Dialog
+    VaultImportPreviewDialog(
         state = state.vaultImportState,
         onConfirmImport = { name, linkAndSync ->
-            viewModel.confirmObsidianImport(name, linkAndSync)
+            viewModel.confirmVaultImport(name, linkAndSync)
         },
         onOpenExistingVault = { existingId ->
             viewModel.switchVault(existingId)
@@ -1079,6 +1101,46 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
             },
             onDismiss = { deleteVaultTarget = null }
         )
+    }
+
+    AnimatedVisibility(
+        visible = showOnboarding,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        OnboardingScreen(
+            currentThemeMode = state.appPreferences.themeMode,
+            activeVaultName = state.activeVault?.name ?: "My Vault",
+            activeVaultNoteCount = state.notes.size,
+            isReplayMode = isOnboardingReplayOpen && state.appPreferences.hasCompletedOnboarding,
+            onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
+            onCompleteWithCurrentVault = {
+                isOnboardingReplayOpen = false
+                viewModel.setOnboardingCompleted(true)
+            },
+            onCompleteWithNewVault = { name, includeStarterNotes ->
+                isOnboardingReplayOpen = false
+                viewModel.setOnboardingCompleted(true)
+                viewModel.createVault(
+                    name = name,
+                    storageMode = VaultStorageMode.PRIVATE,
+                    seedStarterNotes = includeStarterNotes,
+                    linkedTreeUri = null
+                )
+            },
+            onCompleteAndImportVault = {
+                isOnboardingReplayOpen = false
+                viewModel.setOnboardingCompleted(true)
+                pickImportVaultFolderLauncher.launch(null)
+            },
+            onSkipOrDismiss = {
+                isOnboardingReplayOpen = false
+                if (!state.appPreferences.hasCompletedOnboarding) {
+                    viewModel.setOnboardingCompleted(true)
+                }
+            }
+        )
+    }
     }
     }
 }

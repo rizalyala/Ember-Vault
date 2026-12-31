@@ -9,7 +9,7 @@ data class SmartPasteResult(
 
 /**
  * Zero-dependency, offline-first converter that transforms HTML / rich-text clipboard payloads
- * and pasted formatted text into clean Obsidian-flavored Markdown.
+ * and pasted formatted text into clean Markdown.
  */
 object HtmlToMarkdownConverter {
 
@@ -132,7 +132,7 @@ object HtmlToMarkdownConverter {
     }
 
     /**
-     * Converts an HTML string or fragment into clean Obsidian-flavored Markdown.
+     * Converts an HTML string or fragment into clean Markdown.
      */
     fun convertHtml(html: String): String {
         if (html.isBlank()) return ""

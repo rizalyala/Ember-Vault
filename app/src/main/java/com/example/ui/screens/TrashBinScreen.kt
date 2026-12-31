@@ -39,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -48,9 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.storage.TrashEntry
 import com.example.data.storage.TrashManager
-import com.example.ui.components.FLOATING_TOP_BAR_CONTENT_PADDING
-import com.example.ui.components.FloatingTopBarOverlay
-import com.example.ui.components.rememberFloatingBarScrollController
+import com.example.ui.components.DockedTopBar
 import com.example.ui.state.VaultUiState
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.EspressoCanvas
@@ -77,21 +74,65 @@ fun TrashBinScreen(
     var pendingPermanentDelete by remember { mutableStateOf<TrashEntry?>(null) }
     var showEmptyConfirm by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val barController = rememberFloatingBarScrollController(listState)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(EspressoCanvas)
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        DockedTopBar(
+            leading = if (showMenuButton) {
+                {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_open_sidebar),
+                            tint = ParchmentPrimary
+                        )
+                    }
+                }
+            } else null,
+            title = {
+                Text(
+                    text = stringResource(R.string.nav_trash),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = ParchmentPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            actions = if (state.trashItems.isNotEmpty()) {
+                {
+                    IconButton(
+                        onClick = { showEmptyConfirm = true },
+                        modifier = Modifier.testTag("trash_empty_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = stringResource(R.string.cd_empty_trash),
+                            tint = TerracottaError,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            } else null
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 720.dp)
-                    .nestedScroll(barController.nestedScrollConnection),
-                contentPadding = PaddingValues(top = FLOATING_TOP_BAR_CONTENT_PADDING, bottom = 116.dp)
+                    .widthIn(max = 720.dp),
+                contentPadding = PaddingValues(top = 0.dp, bottom = 96.dp)
             ) {
                 item(key = "trash_policy_banner") {
                     Column {
@@ -230,50 +271,6 @@ fun TrashBinScreen(
                 }
             }
         }
-
-        FloatingTopBarOverlay(
-            visible = barController.isVisible,
-            isScrolled = barController.isScrolled,
-            leading = if (showMenuButton) {
-                {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_open_sidebar),
-                            tint = ParchmentPrimary
-                        )
-                    }
-                }
-            } else null,
-            title = {
-                Text(
-                    text = stringResource(R.string.nav_trash),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = PlusJakartaSansFontFamily,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = ParchmentPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            actions = if (state.trashItems.isNotEmpty()) {
-                {
-                    IconButton(
-                        onClick = { showEmptyConfirm = true },
-                        modifier = Modifier.testTag("trash_empty_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteSweep,
-                            contentDescription = stringResource(R.string.cd_empty_trash),
-                            tint = TerracottaError,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            } else null,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 
     pendingPermanentDelete?.let { target ->

@@ -386,10 +386,10 @@ class SafSyncManager(
     }
 
     /**
-     * Scans a user-selected SAF folder (such as an existing Obsidian vault) without modifying it.
+     * Scans a user-selected SAF folder (such as an existing Markdown vault) without modifying it.
      * Collects markdown notes and folder counts.
      */
-    suspend fun scanObsidianVault(treeUri: Uri): VaultScanPreview = withContext(Dispatchers.IO) {
+    suspend fun scanVaultFolder(treeUri: Uri): VaultScanPreview = withContext(Dispatchers.IO) {
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val displayName = resolveFolderDisplayName(treeUri)
         val remoteDocs = mutableMapOf<String, RemoteDocEntry>()
@@ -407,9 +407,9 @@ class SafSyncManager(
 
     /**
      * Copies notes and folders from a SAF folder into [targetProfile].
-     * Preserves original `.md` modification times and leaves any `.obsidian/` files untouched.
+     * Preserves original `.md` modification times and leaves any hidden dot-folders untouched.
      */
-    suspend fun importObsidianVaultToProfile(
+    suspend fun importVaultFolderToProfile(
         treeUri: Uri,
         targetProfile: VaultProfile,
         preview: VaultScanPreview,

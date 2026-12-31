@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,12 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.storage.VaultProfile
-import com.example.ui.components.FLOATING_TOP_BAR_CONTENT_PADDING
-import com.example.ui.components.FloatingPillSurface
-import com.example.ui.components.FloatingTopBarOverlay
+import com.example.ui.components.DockedTopBar
 import com.example.ui.components.VaultMonogramAvatar
 import com.example.ui.components.VaultStorageChip
-import com.example.ui.components.rememberFloatingBarScrollController
 import com.example.ui.theme.EmberTheme
 
 @Composable
@@ -78,7 +75,7 @@ fun VaultManagerScreen(
     onBack: () -> Unit,
     onSelectVault: (String) -> Unit,
     onNewVaultClick: () -> Unit,
-    onImportObsidianClick: () -> Unit,
+    onImportVaultClick: () -> Unit,
     onRenameVaultClick: (VaultProfile) -> Unit,
     onDeleteVaultClick: (VaultProfile) -> Unit,
     onSyncVaultClick: (VaultProfile) -> Unit,
@@ -88,7 +85,6 @@ fun VaultManagerScreen(
 ) {
     val palette = EmberTheme.palette
     val listState = rememberLazyListState()
-    val scrollController = rememberFloatingBarScrollController(listState)
     val sortedVaults = remember(vaults, activeVaultId) {
         vaults.sortedWith(
             compareByDescending<VaultProfile> { it.id == activeVaultId }
@@ -96,70 +92,12 @@ fun VaultManagerScreen(
         )
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(palette.canvas)
-            .nestedScroll(scrollController.nestedScrollConnection)
     ) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = FLOATING_TOP_BAR_CONTENT_PADDING,
-                bottom = 112.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (sortedVaults.isEmpty()) {
-                item(key = "empty_vaults") {
-                    VaultManagerEmptyCard(
-                        onNewVaultClick = onNewVaultClick,
-                        onImportObsidianClick = onImportObsidianClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 640.dp)
-                            .padding(top = 36.dp)
-                    )
-                }
-            } else {
-                item(key = "intro_caption") {
-                    Text(
-                        text = stringResource(R.string.vault_manager_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 640.dp)
-                            .padding(horizontal = 4.dp)
-                    )
-                }
-
-                items(sortedVaults, key = { it.id }) { profile ->
-                    val isActive = profile.id == activeVaultId
-                    VaultProfileCard(
-                        profile = profile,
-                        isActive = isActive,
-                        onSelect = { onSelectVault(profile.id) },
-                        onRename = { onRenameVaultClick(profile) },
-                        onSyncNow = { onSyncVaultClick(profile) },
-                        onExportBackup = { onExportVaultBackup(profile) },
-                        onManageSync = onOpenSyncSettings,
-                        onDelete = { onDeleteVaultClick(profile) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 640.dp)
-                    )
-                }
-            }
-        }
-
-        FloatingTopBarOverlay(
-            visible = scrollController.isVisible,
-            isScrolled = scrollController.isScrolled,
+        DockedTopBar(
             leading = {
                 IconButton(
                     onClick = onBack,
@@ -222,40 +160,109 @@ fun VaultManagerScreen(
             }
         )
 
-        // Floating bottom quick-action pill bar
-        FloatingPillSurface(
-            shape = RoundedCornerShape(999.dp),
-            shadowElevation = 6.dp,
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 14.dp,
+                bottom = 24.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp, vertical = 18.dp)
-                .widthIn(max = 520.dp)
+                .weight(1f)
+                .fillMaxWidth()
         ) {
+            if (sortedVaults.isEmpty()) {
+                item(key = "empty_vaults") {
+                    VaultManagerEmptyCard(
+                        onNewVaultClick = onNewVaultClick,
+                        onImportVaultClick = onImportVaultClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 640.dp)
+                            .padding(top = 36.dp)
+                    )
+                }
+            } else {
+                item(key = "intro_caption") {
+                    Text(
+                        text = stringResource(R.string.vault_manager_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 640.dp)
+                            .padding(horizontal = 4.dp)
+                    )
+                }
+
+                items(sortedVaults, key = { it.id }) { profile ->
+                    val isActive = profile.id == activeVaultId
+                    VaultProfileCard(
+                        profile = profile,
+                        isActive = isActive,
+                        onSelect = { onSelectVault(profile.id) },
+                        onRename = { onRenameVaultClick(profile) },
+                        onSyncNow = { onSyncVaultClick(profile) },
+                        onExportBackup = { onExportVaultBackup(profile) },
+                        onManageSync = onOpenSyncSettings,
+                        onDelete = { onDeleteVaultClick(profile) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 640.dp)
+                    )
+                }
+            }
+        }
+
+        // Flat docked bottom action footer (never covers the last vault card)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.sidebar)
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = palette.hairline
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Button(
                     onClick = onNewVaultClick,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.primary,
                         contentColor = palette.onPrimary
                     ),
                     modifier = Modifier
+                        .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("vault_manager_new_button")
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.vault_action_new))
+                    Text(
+                        text = stringResource(R.string.vault_action_new),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 OutlinedButton(
-                    onClick = onImportObsidianClick,
-                    shape = RoundedCornerShape(999.dp),
+                    onClick = onImportVaultClick,
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(0.75.dp, palette.outlineStrong),
                     modifier = Modifier
+                        .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("vault_manager_import_button")
                 ) {
@@ -267,7 +274,7 @@ fun VaultManagerScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.vault_action_import_obsidian),
+                        text = stringResource(R.string.vault_action_import_vault),
                         color = palette.inkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -511,7 +518,7 @@ private fun VaultProfileCard(
 @Composable
 private fun VaultManagerEmptyCard(
     onNewVaultClick: () -> Unit,
-    onImportObsidianClick: () -> Unit,
+    onImportVaultClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = EmberTheme.palette
@@ -560,7 +567,7 @@ private fun VaultManagerEmptyCard(
                     Text(stringResource(R.string.vault_action_new))
                 }
                 OutlinedButton(
-                    onClick = onImportObsidianClick,
+                    onClick = onImportVaultClick,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text(stringResource(R.string.vault_action_import), color = palette.inkPrimary)

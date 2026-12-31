@@ -115,6 +115,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             val legacySettings = syncPrefs.settingsFlow.first()
+            val initialAppPrefs = syncPrefs.appPreferencesFlow.first()
             val initialNotes = dao.countNotes()
             val savedGraphJson = syncPrefs.graphSettingsJsonFlow.first()
             val restoredGraphSettings = decodeGraphSettings(savedGraphJson)
@@ -138,6 +139,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     vaults = vaultRegistry.profilesFlow.value,
                     activeVault = activeProfile,
                     syncSettings = activeProfile.toSyncSettings(),
+                    appPreferences = initialAppPrefs,
                     vaultPathDisplay = vaultRepo.getVaultPathDisplay(),
                     graphFilter = restoredGraphSettings
                 )
@@ -401,6 +403,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun setNoteViewMode(mode: NoteViewMode) {
         viewModelScope.launch {
             syncPrefs.setNoteViewMode(mode)
+        }
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        viewModelScope.launch {
+            syncPrefs.setOnboardingCompleted(completed)
         }
     }
 
@@ -1206,7 +1214,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrDefault(GraphFilterState())
     }
 
-    // Multi-Vault Management & Obsidian Vault Import
+    // Multi-Vault Management & Folder Vault Import
     fun resolveFolderDisplayName(uri: Uri): String = safSyncManager.resolveFolderDisplayName(uri)
 
     fun switchVault(vaultId: String) {
@@ -1350,12 +1358,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         postMessage("Renamed vault to \"$clean\"")
     }
 
-    fun startObsidianImportScan(uri: Uri) {
+    fun startVaultImportScan(uri: Uri) {
         viewModelScope.launch {
             val folderName = safSyncManager.persistTreePermission(uri)
             _uiState.update { it.copy(vaultImportState = VaultImportState.Scanning(folderName)) }
             runCatching {
-                val rawPreview = safSyncManager.scanObsidianVault(uri)
+                val rawPreview = safSyncManager.scanVaultFolder(uri)
                 val existing = vaultRegistry.findByTreeUri(uri.toString())
                 rawPreview.copy(
                     duplicateExistingVaultId = existing?.id,
@@ -1375,7 +1383,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun confirmObsidianImport(vaultName: String, linkAndSync: Boolean) {
+    fun confirmVaultImport(vaultName: String, linkAndSync: Boolean) {
         val state = _uiState.value.vaultImportState
         val preview = (state as? VaultImportState.ReadyToConfirm)?.preview ?: return
         val cleanName = vaultName.trim().ifBlank { preview.suggestedName.ifBlank { "Imported Vault" } }
@@ -1404,7 +1412,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             runCatching {
-                safSyncManager.importObsidianVaultToProfile(
+                safSyncManager.importVaultFolderToProfile(
                     treeUri = treeUri,
                     targetProfile = targetProfile,
                     preview = preview,
