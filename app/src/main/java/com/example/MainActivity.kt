@@ -657,7 +657,11 @@ private fun EmberVaultApp(viewModel: VaultViewModel) {
                                         exportVaultZipLauncher.launch(viewModel.suggestBackupFileName(state.activeVault))
                                     },
                                     onRebuildIndex = { viewModel.rebuildVaultIndex() },
-                                    onReplayOnboarding = { isOnboardingReplayOpen = true }
+                                    onReplayOnboarding = { isOnboardingReplayOpen = true },
+                                    onSetMcpServerEnabled = { viewModel.setMcpServerEnabled(it) },
+                                    onSetMcpServerPort = { viewModel.setMcpServerPort(it) },
+                                    onRotateMcpToken = { viewModel.rotateMcpApiToken() },
+                                    onShowMessage = { viewModel.postMessage(it) }
                                 )
                             }
                         }

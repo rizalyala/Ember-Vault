@@ -145,4 +145,17 @@
     <string name="onboarding_pillar_markdown">Plain .md files · Readable anywhere</string>
     <string name="onboarding_pillar_links">[[Wikilinks]] &amp; graph · Connected ideas</string>
     <string name="onboarding_pillar_private">Local-first · Optional folder sync</string>
+    <string name="mcp_section_title">Agent Access (MCP)</string>
+    <string name="mcp_toggle_title">Local MCP server</string>
+    <string name="mcp_toggle_subtitle">Allow AI agents on your Wi-Fi to access your active vault</string>
+    <string name="mcp_scope_note">Agents can read, search, create, and append notes only. Deletion and overwrites are blocked.</string>
+    <string name="mcp_copy_config">Copy MCP config JSON</string>
+    <string name="mcp_copy_url">Copy endpoint URL</string>
+    <string name="mcp_copy_token">Copy API token</string>
+    <string name="mcp_rotate_token">Rotate token</string>
+    <string name="mcp_recent_activity">Recent activity</string>
+    <string name="mcp_notification_channel">Local MCP server</string>
+    <string name="mcp_notification_title">Uteku MCP server running</string>
+    <string name="mcp_notification_stop">Stop</string>
+    <string name="mcp_permission_needed">Notification permission is needed to keep the MCP server running in the background.</string>
 </resources>

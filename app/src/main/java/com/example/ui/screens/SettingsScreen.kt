@@ -79,6 +79,7 @@ import com.example.data.storage.AppThemeMode
 import com.example.data.storage.EditorTextScale
 import com.example.data.storage.SyncMode
 import com.example.ui.components.DockedTopBar
+import com.example.ui.components.McpSettingsSection
 import com.example.ui.components.UtekuBrandLogo
 import com.example.ui.state.EditorMode
 import com.example.ui.state.VaultUiState
@@ -130,6 +131,11 @@ fun SettingsScreen(
     onExportVaultBackup: () -> Unit = {},
     onRebuildIndex: () -> Unit,
     onReplayOnboarding: () -> Unit = {},
+    // Local MCP agent access
+    onSetMcpServerEnabled: (Boolean) -> Unit = {},
+    onSetMcpServerPort: (Int) -> Unit = {},
+    onRotateMcpToken: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val prefs = state.appPreferences
@@ -465,6 +471,18 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                // 3b. AGENT ACCESS (MCP)
+                item(key = "section_mcp") {
+                    McpSettingsSection(
+                        mcpPrefs = state.mcpPreferences,
+                        runtimeState = state.mcpRuntimeState,
+                        onToggleServer = onSetMcpServerEnabled,
+                        onSavePort = onSetMcpServerPort,
+                        onRotateToken = onRotateMcpToken,
+                        onShowMessage = onShowMessage
+                    )
                 }
 
                 // 4. VAULT TOOLS

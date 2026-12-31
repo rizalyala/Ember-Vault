@@ -7,7 +7,9 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.SecureRandom
 
 private val Context.syncDataStore by preferencesDataStore(name = "embervault_prefs")
 
@@ -67,6 +69,18 @@ data class AppPreferences(
     val hasCompletedOnboarding: Boolean = false
 )
 
+data class McpPreferences(
+    val enabled: Boolean = false,
+    val port: Int = DEFAULT_MCP_PORT,
+    val apiToken: String = ""
+) {
+    companion object {
+        const val DEFAULT_MCP_PORT = 8765
+        const val MIN_MCP_PORT = 1024
+        const val MAX_MCP_PORT = 65535
+    }
+}
+
 class SyncPreferences(private val context: Context) {
 
     private object Keys {
@@ -86,6 +100,9 @@ class SyncPreferences(private val context: Context) {
         val NOTE_SORT_ORDER = stringPreferencesKey("note_sort_order")
         val NOTE_VIEW_MODE = stringPreferencesKey("note_view_mode")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val MCP_ENABLED = booleanPreferencesKey("mcp_server_enabled")
+        val MCP_PORT = stringPreferencesKey("mcp_server_port")
+        val MCP_API_TOKEN = stringPreferencesKey("mcp_server_api_token")
     }
 
     val settingsFlow: Flow<SyncSettings> = context.syncDataStore.data.map { prefs ->
@@ -243,7 +260,61 @@ class SyncPreferences(private val context: Context) {
         }
     }
 
+    val mcpPreferencesFlow: Flow<McpPreferences> = context.syncDataStore.data.map { prefs ->
+        val rawPort = prefs[Keys.MCP_PORT]?.toIntOrNull() ?: McpPreferences.DEFAULT_MCP_PORT
+        val safePort = rawPort.coerceIn(McpPreferences.MIN_MCP_PORT, McpPreferences.MAX_MCP_PORT)
+        McpPreferences(
+            enabled = prefs[Keys.MCP_ENABLED] ?: false,
+            port = safePort,
+            apiToken = prefs[Keys.MCP_API_TOKEN].orEmpty()
+        )
+    }
+
+    suspend fun setMcpEnabled(enabled: Boolean) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.MCP_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setMcpPort(port: Int) {
+        val safePort = port.coerceIn(McpPreferences.MIN_MCP_PORT, McpPreferences.MAX_MCP_PORT)
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.MCP_PORT] = safePort.toString()
+        }
+    }
+
+    suspend fun setMcpToken(token: String) {
+        context.syncDataStore.edit { prefs ->
+            prefs[Keys.MCP_API_TOKEN] = token
+        }
+    }
+
+    suspend fun ensureMcpToken(): String {
+        val existing = mcpPreferencesFlow.first().apiToken
+        if (existing.isNotBlank()) return existing
+        val fresh = generateMcpToken()
+        setMcpToken(fresh)
+        return fresh
+    }
+
+    suspend fun rotateMcpToken(): String {
+        val fresh = generateMcpToken()
+        setMcpToken(fresh)
+        return fresh
+    }
+
     companion object {
         private val GRAPH_SETTINGS_KEY = stringPreferencesKey("graph_settings_json")
+
+        fun generateMcpToken(): String {
+            val bytes = ByteArray(24)
+            SecureRandom().nextBytes(bytes)
+            val hex = StringBuilder(bytes.size * 2)
+            for (b in bytes) {
+                hex.append(Character.forDigit((b.toInt() ushr 4) and 0xF, 16))
+                hex.append(Character.forDigit(b.toInt() and 0xF, 16))
+            }
+            return "utk_$hex"
+        }
     }
 }

@@ -11,12 +11,14 @@ import com.example.data.parser.VaultPropertyCatalog
 import com.example.data.repository.SearchResultItem
 import com.example.data.repository.UnlinkedMention
 import com.example.data.storage.AppPreferences
+import com.example.data.storage.McpPreferences
 import com.example.data.storage.SnapshotEntry
 import com.example.data.storage.SyncReport
 import com.example.data.storage.SyncSettings
 import com.example.data.storage.TrashEntry
 import com.example.data.storage.VaultImportState
 import com.example.data.storage.VaultProfile
+import com.example.mcp.McpRuntimeState
 
 enum class WorkspaceDestination {
     NOTES,
@@ -85,6 +87,8 @@ data class VaultUiState(
     val vaultPathDisplay: String = "",
     val syncSettings: SyncSettings = SyncSettings(),
     val appPreferences: AppPreferences = AppPreferences(),
+    val mcpPreferences: McpPreferences = McpPreferences(),
+    val mcpRuntimeState: McpRuntimeState = McpRuntimeState(),
     val isSyncing: Boolean = false,
     val lastSyncReport: SyncReport? = null,
     val graphFilter: GraphFilterState = GraphFilterState(),

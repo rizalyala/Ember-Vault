@@ -19,8 +19,11 @@ import com.example.data.storage.AppThemeMode
 import com.example.data.storage.EditorTextScale
 import com.example.data.storage.FolderTreeEngine
 import com.example.data.storage.HistoryManager
+import com.example.data.storage.McpPreferences
 import com.example.data.storage.NoteSortOrder
 import com.example.data.storage.NoteViewMode
+import com.example.mcp.McpForegroundService
+import com.example.mcp.McpServerStateHolder
 import com.example.data.storage.SafSyncManager
 import com.example.data.storage.SnapshotEntry
 import com.example.data.storage.SnapshotReason
@@ -161,7 +164,28 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             vaultPathDisplay = vaultRepo.getVaultPathDisplay()
                         )
                     }
+                    McpServerStateHolder.updateActiveVaultName(active?.name)
                 }
+            }
+
+            // Observe MCP preferences & live foreground server status
+            launch {
+                val ensuredToken = syncPrefs.ensureMcpToken()
+                _uiState.update { current ->
+                    current.copy(mcpPreferences = current.mcpPreferences.copy(apiToken = ensuredToken))
+                }
+                combine(
+                    syncPrefs.mcpPreferencesFlow,
+                    McpServerStateHolder.state
+                ) { mcpPrefs, runtime -> mcpPrefs to runtime }
+                    .collect { (mcpPrefs, runtime) ->
+                        _uiState.update { current ->
+                            current.copy(
+                                mcpPreferences = mcpPrefs,
+                                mcpRuntimeState = runtime
+                            )
+                        }
+                    }
             }
 
             // Observe notes, tags, and app preferences continuously
@@ -1937,6 +1961,44 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             vaultRepo.rebuildFullIndex()
             refreshFolders()
             postMessage("Re-indexed vault links & tags")
+        }
+    }
+
+    fun setMcpServerEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            if (enabled) {
+                syncPrefs.ensureMcpToken()
+                val port = syncPrefs.mcpPreferencesFlow.first().port
+                McpServerStateHolder.clearError()
+                syncPrefs.setMcpEnabled(true)
+                McpForegroundService.start(app, port)
+                postMessage("Starting local MCP server on port $port")
+            } else {
+                syncPrefs.setMcpEnabled(false)
+                McpForegroundService.stop(app)
+                postMessage("Stopped local MCP server")
+            }
+        }
+    }
+
+    fun setMcpServerPort(port: Int) {
+        val safePort = port.coerceIn(McpPreferences.MIN_MCP_PORT, McpPreferences.MAX_MCP_PORT)
+        viewModelScope.launch {
+            syncPrefs.setMcpPort(safePort)
+            if (McpServerStateHolder.state.value.isRunning) {
+                McpForegroundService.start(getApplication(), safePort)
+                postMessage("Restarting MCP server on port $safePort")
+            } else {
+                postMessage("MCP port saved ($safePort)")
+            }
+        }
+    }
+
+    fun rotateMcpApiToken() {
+        viewModelScope.launch {
+            syncPrefs.rotateMcpToken()
+            postMessage("Rotated MCP API token — old tokens revoked")
         }
     }
 
